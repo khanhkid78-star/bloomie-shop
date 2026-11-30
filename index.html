@@ -66,8 +66,8 @@
         <div class="menu"><a href="#/san-pham?tag=sinhnhat">Hoa sinh nhật</a><a href="#/san-pham?tag=tinhyeu">Hoa tình yêu</a><a href="#/san-pham?tag=khaitruong">Hoa khai trương</a><a href="#/san-pham?tag=chiabuon">Hoa chia buồn</a></div></li>
       <li class="has-menu"><button class="n" aria-expanded="false">Hoa theo loại<svg class="i"><use href="#i-down"/></svg></button>
         <div class="menu"><a href="#/san-pham?tag=hong">Hoa hồng</a><a href="#/san-pham?tag=huongduong">Hoa hướng dương</a><a href="#/san-pham?tag=ly">Hoa ly</a><a href="#/san-pham?tag=tulip">Hoa tulip</a><a href="#/san-pham?tag=mua">Hoa theo mùa</a></div></li>
-      <li class="has-menu"><button class="n" aria-expanded="false">Dịch vụ<svg class="i"><use href="#i-down"/></svg></button>
-        <div class="menu"><a href="#/dich-vu">Giao hoa nhanh</a><a href="#/dich-vu">Cam kết hoa tươi</a><a href="#/dich-vu">Thanh toán an toàn</a><a href="#/dich-vu">Hỗ trợ 24/7</a></div></li>
+      <li><a class="n" href="#/theo-doi-don" data-nav="theo-doi-don">Theo dõi đơn hàng</a></li>
+      <li><a class="n" href="#/tai-khoan" data-nav="tai-khoan">Tài khoản</a></li>
       <li><a class="n" href="#/lien-he" data-nav="lien-he">Liên hệ</a></li>
     </ul>
   </div>
@@ -81,7 +81,7 @@
     <nav aria-label="Chân trang">
       <a href="#/dich-vu">Chính sách giao hàng</a>
       <a href="#/san-pham">Tất cả sản phẩm</a>
-      <a href="#/tai-khoan">Tra cứu đơn hàng</a>
+      <a href="#/theo-doi-don">Theo dõi đơn hàng</a>
       <a href="#/lien-he">Liên hệ</a>
     </nav>
   </div>
@@ -94,6 +94,32 @@
   <div class="df" id="df"></div>
 </aside>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<div class="auth-modal" id="authModal" role="dialog" aria-modal="true" aria-labelledby="authTitle" aria-hidden="true">
+  <div class="auth-card">
+    <button class="x auth-close" type="button" data-auth-close aria-label="Đóng"><svg class="i"><use href="#i-x"/></svg></button>
+    <div class="auth-tabs" role="tablist">
+      <button type="button" class="auth-tab on" data-auth-tab="login" role="tab" aria-selected="true">Đăng nhập</button>
+      <button type="button" class="auth-tab" data-auth-tab="register" role="tab" aria-selected="false">Đăng ký</button>
+    </div>
+    <form class="auth-pane on" data-form="login" data-auth-pane="login" novalidate>
+      <h2 id="authTitle">Đăng nhập</h2>
+      <div class="f fld" data-f="lemail"><label for="lemail">Email</label><input id="lemail" name="lemail" type="email" required autocomplete="email"><span class="err"></span></div>
+      <div class="f fld" data-f="lpass"><label for="lpass">Mật khẩu</label><input id="lpass" name="lpass" type="password" required autocomplete="current-password"><span class="err"></span></div>
+      <button class="btn" type="submit" style="width:100%">Đăng nhập</button>
+      <p class="hint" style="margin-top:10px">Tài khoản mẫu: <b>admin@bloomie.vn</b> / <b>123456</b> (Admin) hoặc <b>clerk@bloomie.vn</b> / <b>123456</b> (Nhân viên).</p>
+      <p class="hint">Chưa có tài khoản? <button type="button" class="linkish" data-auth-tab="register">Đăng ký ngay</button></p>
+    </form>
+    <form class="auth-pane" data-form="register" data-auth-pane="register" novalidate>
+      <h2>Tạo tài khoản khách hàng</h2>
+      <div class="f fld" data-f="rname"><label for="rname">Họ và tên</label><input id="rname" name="rname" type="text" required autocomplete="name"><span class="err"></span></div>
+      <div class="f fld" data-f="remail"><label for="remail">Email</label><input id="remail" name="remail" type="email" required autocomplete="email"><span class="err"></span></div>
+      <div class="f fld" data-f="rpass"><label for="rpass">Mật khẩu (ít nhất 6 ký tự)</label><input id="rpass" name="rpass" type="password" required autocomplete="new-password"><span class="err"></span></div>
+      <button class="btn" type="submit" style="width:100%">Đăng ký</button>
+      <p class="hint" style="margin-top:10px">Đã có tài khoản? <button type="button" class="linkish" data-auth-tab="login">Đăng nhập</button></p>
+    </form>
+  </div>
+</div>
 
 <script src="js/art.js"></script>
 <script src="js/data.js"></script>
