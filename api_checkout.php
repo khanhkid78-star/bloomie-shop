@@ -1,63 +1,154 @@
 <?php
-include 'db.php';
-header('Content-Type: application/json');
+require_once 'db.php';
 
-// Nhận dữ liệu JSON từ file app_2.js
-$data = json_decode(file_get_contents('php://input'), true);
+$data = getJsonBody();
+$action = $_GET['action'] ?? 'place';
 
-if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($data['items'])) {
-    $name = $data['name'];
-    $phone = $data['phone'];
-    $address = $data['address'];
-    $express = $data['express'];
-    $coupon = $data['coupon'];
-    $items = $data['items'];
+if ($action === 'place' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+
+    $items          = $data['items'] ?? [];          // [{id, size, qty}]
+    $customer_name  = trim($data['customer_name'] ?? '');
+    $customer_phone = trim($data['customer_phone'] ?? '');
+    $customer_email = trim($data['customer_email'] ?? '');
+    $address        = trim($data['shipping_address'] ?? '');
+    $recipient_name = trim($data['recipient_name'] ?? $customer_name);
+    $recipient_phone= trim($data['recipient_phone'] ?? $customer_phone);
+    $delivery_date  = $data['delivery_date'] ?? null;
+    $delivery_slot  = $data['delivery_slot'] ?? null;
+    $is_express     = !empty($data['is_express']) ? 1 : 0;
+    $message_card   = trim($data['message_card'] ?? '');
+    $coupon_code    = strtoupper(trim($data['coupon_code'] ?? ''));
+    $user_id        = !empty($data['user_id']) ? (int)$data['user_id'] : null;
+    $payment_method = $data['payment_method'] ?? 'cod';
+
+    if (empty($items) || !$customer_name || !$customer_phone || !$address) {
+        jsonResponse(['status' => 'error', 'message' => 'Thiếu thông tin bắt buộc'], 400);
+    }
 
     try {
         $conn->beginTransaction();
-        
+
+        // 1. Lấy giá & stock thật từ DB
         $subtotal = 0;
-        // 1. Tính toán giá tiền thực tế từ Database để chống gian lận
-        foreach ($items as &$item) {
-            $stmt = $conn->prepare("SELECT price FROM products WHERE product_id = ?");
-            $stmt->execute([$item['id']]);
-            $db_price = $stmt->fetchColumn();
-            
-            // Xử lý hệ số giá theo size (giả lập giống logic JS của bạn)
-            $multiplier = ($item['size'] === 'L') ? 1.4 : (($item['size'] === 'S') ? 0.8 : 1);
-            $unit_price = round($db_price * $multiplier / 10000) * 10000;
-            
-            $subtotal += ($unit_price * $item['q']);
-            $item['unit_price'] = $unit_price; // Lưu lại giá đã tính
+        $orderItems = [];
+
+        foreach ($items as $it) {
+            $pid  = (int)$it['id'];
+            $size = $it['size'] ?? 'M';
+            $qty  = max(1, (int)$it['qty']);
+
+            $stmt = $conn->prepare("SELECT product_id, product_name, price, stock FROM products WHERE product_id=? AND is_active=1 FOR UPDATE");
+            $stmt->execute([$pid]);
+            $p = $stmt->fetch();
+            if (!$p) throw new Exception("Sản phẩm #$pid không tồn tại");
+
+            if ($p['stock'] < $qty) throw new Exception("Sản phẩm {$p['product_name']} chỉ còn {$p['stock']} sản phẩm");
+
+            // Lấy hệ số size
+            $stmtS = $conn->prepare("SELECT multiplier FROM sizes WHERE size_code=?");
+            $stmtS->execute([$size]);
+            $mul = $stmtS->fetchColumn() ?: 1.0;
+
+            $unit = round($p['price'] * $mul / 10000) * 10000;   // làm tròn như frontend
+            $line = $unit * $qty;
+            $subtotal += $line;
+
+            $orderItems[] = [
+                'product_id'   => $pid,
+                'product_name' => $p['product_name'],
+                'size_code'    => $size,
+                'quantity'     => $qty,
+                'unit_price'   => $unit,
+                'line_total'   => $line
+            ];
+
+            // Trừ stock
+            $conn->prepare("UPDATE products SET stock = stock - ? WHERE product_id=?")->execute([$qty, $pid]);
         }
 
-        // 2. Xử lý tính toán phí giao hàng & Mã giảm giá
-        $discount = ($coupon === 'BLOOM10') ? ($subtotal * 0.1) : 0;
-        $after_discount = $subtotal - $discount;
-        $free_ship = ($after_discount >= 500000 || $coupon === 'FREESHIP');
-        $shipping_fee = ($subtotal == 0 || $free_ship) ? 0 : 30000;
-        $express_fee = ($express && $subtotal > 0) ? 20000 : 0;
-        
-        $total_amount = $after_discount + $shipping_fee + $express_fee;
+        // 2. Tính coupon
+        $discount = 0;
+        $shipping = 30000;
+        $express_fee = $is_express ? 20000 : 0;
 
-        // 3. Lưu vào bảng orders
-        $stmt = $conn->prepare("INSERT INTO orders (total_amount, status, shipping_address, phone) VALUES (?, 'Pending', ?, ?)");
-        $stmt->execute([$total_amount, $address, $phone]);
+        if ($coupon_code) {
+            $stmt = $conn->prepare("SELECT * FROM coupons WHERE coupon_code=? AND is_active=1");
+            $stmt->execute([$coupon_code]);
+            $cp = $stmt->fetch();
+            if ($cp) {
+                if ($cp['discount_type'] === 'percent') {
+                    $discount = round($subtotal * $cp['discount_value'] / 100);
+                } elseif ($cp['discount_type'] === 'fixed') {
+                    $discount = $cp['discount_value'];
+                } elseif ($cp['discount_type'] === 'freeship') {
+                    $shipping = 0;
+                }
+            }
+        }
+
+        // Miễn ship từ 500k
+        if ($subtotal - $discount >= 500000) $shipping = 0;
+
+        $total = $subtotal - $discount + $shipping + $express_fee;
+
+        // 3. Tạo mã đơn
+        $order_code = 'BLM-' . date('Ymd') . '-' . strtoupper(substr(uniqid(), -4));
+
+        // 4. Insert order
+        $stmt = $conn->prepare("
+            INSERT INTO orders (
+                order_code, user_id, customer_name, customer_phone, customer_email,
+                shipping_address, recipient_name, recipient_phone,
+                delivery_date, delivery_slot, is_express, message_card,
+                coupon_code, subtotal, discount_amount, shipping_fee, express_fee,
+                total_amount, payment_method, status
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'pending')
+        ");
+        $stmt->execute([
+            $order_code, $user_id, $customer_name, $customer_phone, $customer_email,
+            $address, $recipient_name, $recipient_phone,
+            $delivery_date, $delivery_slot, $is_express, $message_card,
+            $coupon_code ?: null, $subtotal, $discount, $shipping, $express_fee,
+            $total, $payment_method
+        ]);
         $order_id = $conn->lastInsertId();
 
-        // 4. Lưu vào bảng order_details
-        $stmt = $conn->prepare("INSERT INTO order_details (order_id, product_id, quantity, unit_price) VALUES (?, ?, ?, ?)");
-        foreach ($items as $item) {
-            $stmt->execute([$order_id, $item['id'], $item['q'], $item['unit_price']]);
+        // 5. Insert items
+        $stmtItem = $conn->prepare("
+            INSERT INTO order_items (order_id, product_id, product_name, size_code, quantity, unit_price, line_total)
+            VALUES (?,?,?,?,?,?,?)
+        ");
+        foreach ($orderItems as $oi) {
+            $stmtItem->execute([
+                $order_id, $oi['product_id'], $oi['product_name'],
+                $oi['size_code'], $oi['quantity'], $oi['unit_price'], $oi['line_total']
+            ]);
         }
 
+        // 6. History
+        $conn->prepare("INSERT INTO order_status_history (order_id, new_status, note) VALUES (?, 'pending', 'Đơn hàng được tạo')")
+             ->execute([$order_id]);
+
         $conn->commit();
-        echo json_encode(["status" => "success", "order_id" => $order_id, "total_paid" => $total_amount]);
+
+        jsonResponse([
+            'status'  => 'success',
+            'message' => 'Đặt hàng thành công',
+            'order'   => [
+                'order_id'   => (int)$order_id,
+                'order_code' => $order_code,
+                'total'      => $total,
+                'subtotal'   => $subtotal,
+                'discount'   => $discount,
+                'shipping'   => $shipping,
+                'express'    => $express_fee
+            ]
+        ]);
+
     } catch (Exception $e) {
         $conn->rollBack();
-        echo json_encode(["status" => "error", "message" => $e->getMessage()]);
+        jsonResponse(['status' => 'error', 'message' => $e->getMessage()], 400);
     }
-} else {
-    echo json_encode(["status" => "error", "message" => "Dữ liệu không hợp lệ"]);
 }
-?>
+
+jsonResponse(['status' => 'error', 'message' => 'Action không hợp lệ'], 400);

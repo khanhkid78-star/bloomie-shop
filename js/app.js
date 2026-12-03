@@ -57,62 +57,77 @@
         }
     }
 
-    /* ---------- khởi tạo dữ liệu động (Products, Categories, Users, Orders) ---------- */
-    function initStore() {
-        // 1. Danh mục (categories)
-        if (!LS.get('bl_categories', null)) {
-            const cats = Object.entries(TAGS).map(([id, name]) => ({
-                id,
-                name,
-                desc: 'Bộ sưu tập ' + name.toLowerCase() + ' tươi mới mỗi ngày'
-            }));
-            LS.set('bl_categories', cats);
+    /* ---------- API helper (Backend PHP) ---------- */
+    const API = {
+        async get(url) {
+            const r = await fetch(url);
+            if (!r.ok) throw new Error('Network error ' + r.status);
+            return r.json();
+        },
+        async post(url, body) {
+            const r = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            });
+            return r.json();
         }
+    };
 
-        // 2. Sản phẩm (products) - bổ sung stock mặc định nếu chưa có
-        if (!LS.get('bl_products', null)) {
-            const prods = P.map((p, idx) => ({
-                ...p,
-                stock: p.stock !== undefined ? p.stock : (idx % 4 === 0 ? 4 : 18),
-                desc: DESC[p.id] || '',
-                image_url: ''
-            }));
-            LS.set('bl_products', prods);
+    /* ---------- Products / Categories từ Database (có fallback local) ---------- */
+    let PRODUCTS_CACHE = null;
+    let CATEGORIES_CACHE = null;
+
+    async function loadProducts() {
+        if (PRODUCTS_CACHE) return PRODUCTS_CACHE;
+        try {
+            const res = await API.get('api_products.php?action=list');
+            if (res.status === 'success' && Array.isArray(res.data)) {
+                PRODUCTS_CACHE = res.data.map(p => ({
+                    ...p,
+                    sp: p.sp ? { ...p.sp, alt: p.alt || (p.sp && p.sp.alt) || p.name } : null
+                }));
+                // tương thích code cũ dùng biến toàn cục P
+                if (typeof window !== 'undefined') window.P = PRODUCTS_CACHE;
+                return PRODUCTS_CACHE;
+            }
+        } catch (e) {
+            console.warn('[Bloomie] API products lỗi, dùng data local', e);
         }
-
-        // 3. Tài khoản mặc định để test Admin & Clerk
-        (async () => {
-            const db = LS.get('bl_users', {});
-            let changed = false;
-            if (!db['admin@bloomie.vn']) {
-                db['admin@bloomie.vn'] = {
-                    name: 'Quản trị viên Bloomie',
-                    phone: '0905000001',
-                    address: 'Đà Nẵng',
-                    hash: await sha('123456'),
-                    role: 'admin'
-                };
-                changed = true;
-            }
-            if (!db['clerk@bloomie.vn']) {
-                db['clerk@bloomie.vn'] = {
-                    name: 'Nhân viên cửa hàng',
-                    phone: '0905000002',
-                    address: 'Đà Nẵng',
-                    hash: await sha('123456'),
-                    role: 'clerk'
-                };
-                changed = true;
-            }
-            if (changed) LS.set('bl_users', db);
-        })();
+        // Fallback: dùng P từ data.js
+        PRODUCTS_CACHE = (typeof P !== 'undefined' ? P.map((p, idx) => ({
+            ...p,
+            stock: p.stock !== undefined ? p.stock : (idx % 4 === 0 ? 4 : 18),
+            desc: (typeof DESC !== 'undefined' && DESC[p.id]) ? DESC[p.id] : '',
+            image_url: p.image_url || ''
+        })) : []);
+        return PRODUCTS_CACHE;
     }
-    initStore();
 
-    const getProducts = () => LS.get('bl_products', []);
-    const setProducts = list => LS.set('bl_products', list);
-    const getCategories = () => LS.get('bl_categories', []);
-    const setCategories = list => LS.set('bl_categories', list);
+    async function loadCategories() {
+        if (CATEGORIES_CACHE) return CATEGORIES_CACHE;
+        try {
+            const res = await API.get('api_products.php?action=categories');
+            if (res.status === 'success' && Array.isArray(res.data)) {
+                CATEGORIES_CACHE = res.data;
+                return CATEGORIES_CACHE;
+            }
+        } catch (e) {}
+        // Fallback từ TAGS
+        CATEGORIES_CACHE = (typeof TAGS !== 'undefined')
+            ? Object.entries(TAGS).map(([id, name]) => ({
+                id, name, desc: 'Bộ sưu tập ' + name.toLowerCase() + ' tươi mới mỗi ngày'
+            }))
+            : [];
+        return CATEGORIES_CACHE;
+    }
+
+    const getProducts = () => PRODUCTS_CACHE || (typeof P !== 'undefined' ? P : []);
+    const setProducts = list => { PRODUCTS_CACHE = list; LS.set('bl_products', list); };
+    const getCategories = () => CATEGORIES_CACHE || [];
+    const setCategories = list => { CATEGORIES_CACHE = list; LS.set('bl_categories', list); };
+
+    // Vẫn giữ users/orders local để admin/clerk panel cũ hoạt động (sẽ dần chuyển API)
     const users = () => LS.get('bl_users', {});
     const orders = () => LS.get('bl_orders', []);
 
@@ -780,14 +795,14 @@
             </div>`);
     }
 
-    function placeOrder(form) {
+    async function placeOrder(form) {
         const ok = validate(form, {
             name: rLen(2, 'Vui lòng nhập họ tên'),
             phone: rPhone,
             address: rLen(8, 'Vui lòng nhập địa chỉ đầy đủ'),
             date: v => !v ? 'Chọn ngày giao' : v < new Date().toLocaleDateString('sv-SE') ? 'Ngày giao không được ở quá khứ' : ''
         });
-        const mail = form.elements.email.value.trim();
+        const mail = form.elements.email ? form.elements.email.value.trim() : '';
         if (mail && rMail(mail)) {
             setErr(form, 'email', rMail(mail));
             form.elements.email.focus();
@@ -796,55 +811,63 @@
         if (!ok) return;
 
         const L = cartLines();
-        if (!L.length) return;
-
-        // Kiểm tra & trừ tồn kho (stock) tự động theo yêu cầu SQL Mapping
-        const prods = getProducts();
-        for (const l of L) {
-            const p = prods.find(x => x.id == l.p.id);
-            if (!p || Number(p.stock ?? 0) < l.q) {
-                toast(`Sản phẩm "${l.p.name}" không đủ số lượng trong kho`);
-                return;
-            }
+        if (!L.length) {
+            toast('Giỏ hàng trống');
+            return;
         }
-        for (const l of L) {
-            const p = prods.find(x => x.id == l.p.id);
-            p.stock = Math.max(0, Number(p.stock ?? 0) - l.q);
-        }
-        setProducts(prods);
 
-        const express = form.elements.express.checked,
-            T = totals(express),
-            f = form.elements;
+        const f = form.elements;
+        const express = f.express ? f.express.checked : false;
 
-        const o = {
-            id: 'BL' + Date.now().toString(36).toUpperCase().slice(-6),
-            created: Date.now(),
-            email: S.user ? S.user.email : '',
-            name: f.name.value.trim(),
-            phone: f.phone.value.trim(),
-            contact: mail,
-            address: f.address.value.trim(),
-            date: f.date.value,
-            slot: f.slot.value,
-            express,
-            msg: f.msg.value.trim(),
-            note: f.note.value.trim(),
-            pay: f.pay.value,
-            coupon: S.coupon,
-            status: 'Pending',
-            cancelled: false,
-            items: L.map(l => ({ id: l.p.id, name: l.p.name, size: l.s, q: l.q, u: l.u })),
-            totals: T
+        // Gửi lên backend – backend tự tính giá, trừ stock, tạo order
+        const payload = {
+            items: L.map(l => ({
+                id: l.p.id,
+                size: l.s,
+                qty: l.q
+            })),
+            customer_name: f.name.value.trim(),
+            customer_phone: f.phone.value.trim(),
+            customer_email: mail || (S.user && S.user.email) || '',
+            shipping_address: f.address.value.trim(),
+            recipient_name: f.name.value.trim(),
+            recipient_phone: f.phone.value.trim(),
+            delivery_date: f.date.value || null,
+            delivery_slot: f.slot ? f.slot.value : null,
+            is_express: express ? 1 : 0,
+            message_card: f.msg ? f.msg.value.trim() : '',
+            coupon_code: S.coupon || '',
+            user_id: S.user ? (S.user.id || null) : null,
+            payment_method: f.pay ? f.pay.value : 'cod'
         };
 
-        LS.set('bl_orders', [o, ...orders()]);
-        S.cart = {};
-        S.coupon = '';
-        save();
-        counts();
-        renderDrawer();
-        location.hash = '#/don-hang/' + o.id;
+        try {
+            const res = await API.post('api_checkout.php?action=place', payload);
+            if (res.status === 'success') {
+                S.cart = {};
+                S.coupon = '';
+                save();
+                counts();
+                renderDrawer();
+
+                // Cập nhật stock trên cache local
+                if (PRODUCTS_CACHE) {
+                    L.forEach(l => {
+                        const p = PRODUCTS_CACHE.find(x => x.id == l.p.id);
+                        if (p) p.stock = Math.max(0, Number(p.stock || 0) - l.q);
+                    });
+                }
+
+                const code = res.order.order_code || res.order.order_id;
+                location.hash = '#/don-hang/' + code;
+                toast('Đặt hàng thành công!');
+            } else {
+                toast(res.message || 'Đặt hàng thất bại');
+            }
+        } catch (e) {
+            console.error(e);
+            toast('Không kết nối được server. Vui lòng thử lại.');
+        }
     }
 
     /* ---------- đơn hàng ---------- */
@@ -1043,7 +1066,8 @@
     };
 
     async function doAuth(form, kind) {
-        const f = form.elements, db = users();
+        const f = form.elements;
+
         if (kind === 'register') {
             if (!validate(form, {
                 rname: rLen(2, 'Vui lòng nhập họ tên'),
@@ -1051,37 +1075,73 @@
                 rpass: rLen(6, 'Mật khẩu ít nhất 6 ký tự')
             })) return;
 
-            const em = f.remail.value.trim().toLowerCase();
-            if (db[em]) { setErr(form, 'remail', 'Email này đã được đăng ký'); return; }
+            const name = f.rname.value.trim();
+            const email = f.remail.value.trim().toLowerCase();
+            const password = f.rpass.value;
 
-            db[em] = { name: f.rname.value.trim(), phone: '', address: '', hash: await sha(f.rpass.value), role: 'customer' };
-            LS.set('bl_users', db);
-            S.user = { email: em, name: db[em].name, phone: '', address: '', role: 'customer' };
-            toast('Tạo tài khoản thành công');
-        } else {
-            if (!validate(form, { lemail: rMail, lpass: rLen(1, 'Nhập mật khẩu') })) return;
-            const em = f.lemail.value.trim().toLowerCase(), u = db[em];
-            if (!u || u.hash !== await sha(f.lpass.value)) {
-                setErr(form, 'lpass', 'Email hoặc mật khẩu chưa đúng');
-                return;
+            try {
+                const res = await API.post('api_auth.php?action=register', {
+                    name, email, password, phone: ''
+                });
+                if (res.status === 'success') {
+                    toast('Tạo tài khoản thành công! Đang đăng nhập...');
+                    // Tự đăng nhập sau khi đăng ký
+                    const loginRes = await API.post('api_auth.php?action=login', { email, password });
+                    if (loginRes.status === 'success') {
+                        S.user = loginRes.user;
+                        // Chuẩn hóa field name cho UI cũ
+                        if (!S.user.name && S.user.full_name) S.user.name = S.user.full_name;
+                        save();
+                        counts();
+                        syncRoleChrome();
+                        const pending = authPending;
+                        closeAuth();
+                        $('#ov').classList.remove('on');
+                        if (pending && typeof pending === 'function') { pending(); return; }
+                        route();
+                    }
+                } else {
+                    setErr(form, 'remail', res.message || 'Đăng ký thất bại');
+                }
+            } catch (e) {
+                toast('Không kết nối được server');
             }
-            S.user = { email: em, name: u.name, phone: u.phone, address: u.address, role: u.role || 'customer' };
-            toast('Đăng nhập thành công');
-        }
-        save();
-        counts();
-        syncRoleChrome();
-        const pending = authPending;
-        closeAuth();
-        $('#ov').classList.remove('on');
-
-        if (pending && typeof pending === 'function') {
-            pending();
             return;
         }
-        if (S.user.role === 'clerk') location.hash = '#/clerk/dashboard';
-        else if (S.user.role === 'admin') location.hash = '#/admin/dashboard';
-        else route();
+
+        // Login
+        if (!validate(form, { lemail: rMail, lpass: rLen(1, 'Nhập mật khẩu') })) return;
+        const email = f.lemail.value.trim().toLowerCase();
+        const password = f.lpass.value;
+
+        try {
+            const res = await API.post('api_auth.php?action=login', { email, password });
+            if (res.status === 'success') {
+                S.user = res.user;
+                if (!S.user.name && S.user.full_name) S.user.name = S.user.full_name;
+                if (!S.user.role) S.user.role = 'customer';
+                toast('Đăng nhập thành công');
+                save();
+                counts();
+                syncRoleChrome();
+                const pending = authPending;
+                closeAuth();
+                $('#ov').classList.remove('on');
+
+                if (pending && typeof pending === 'function') {
+                    pending();
+                    return;
+                }
+                if (S.user.role === 'clerk') location.hash = '#/clerk/dashboard';
+                else if (S.user.role === 'admin') location.hash = '#/admin/dashboard';
+                else route();
+            } else {
+                setErr(form, 'lpass', res.message || 'Email hoặc mật khẩu chưa đúng');
+            }
+        } catch (e) {
+            console.error(e);
+            toast('Không kết nối được server');
+        }
     }
 
     /* ---------- các trang phụ Customer ---------- */
@@ -2040,6 +2100,14 @@
     });
 
     /* ---------- khởi động ---------- */
-    renderDrawer();
-    route();
+    // Load products + categories từ backend trước, rồi mới render
+    Promise.all([loadProducts(), loadCategories()])
+        .then(() => {
+            renderDrawer();
+            route();
+        })
+        .catch(() => {
+            renderDrawer();
+            route();
+        });
 })();
