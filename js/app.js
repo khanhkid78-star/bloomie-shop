@@ -61,8 +61,16 @@
     const API = {
         async get(url) {
             const r = await fetch(url);
-            if (!r.ok) throw new Error('Network error ' + r.status);
-            return r.json();
+            const text = await r.text();
+            let data;
+            try { data = JSON.parse(text); }
+            catch (e) {
+                throw new Error('API không trả JSON. Mở ' + url + ' trên trình duyệt. ' + text.slice(0, 160));
+            }
+            if (!r.ok || data.status === 'error') {
+                throw new Error(data.message || ('Network error ' + r.status));
+            }
+            return data;
         },
         async post(url, body) {
             const r = await fetch(url, {
@@ -85,6 +93,9 @@
             if (res.status === 'success' && Array.isArray(res.data)) {
                 PRODUCTS_CACHE = res.data.map(p => ({
                     ...p,
+                    // API trả 'image', frontend dùng 'image_url'
+                    image_url: p.image_url || p.image || '',
+                    image: p.image_url || p.image || '',
                     sp: p.sp ? { ...p.sp, alt: p.alt || (p.sp && p.sp.alt) || p.name } : null
                 }));
                 // tương thích code cũ dùng biến toàn cục P
@@ -137,14 +148,23 @@
         return m;
     };
 
+    const productTags = p => {
+        const t = Array.isArray(p.tags) ? p.tags.slice() : (p.tags ? String(p.tags).split(',') : []);
+        [p.category_slug, p.category].forEach(x => {
+            if (x && !t.includes(String(x))) t.push(String(x));
+        });
+        return t.map(s => String(s).trim()).filter(Boolean);
+    };
+
     const byId = id => getProducts().find(p => p.id == id);
     const pct = p => (p.old && p.old > p.price) ? Math.round((1 - p.price / p.old) * 100) : 0;
     const stars = r => `<span class="stars" style="--p:${(r || 5) / 5 * 100}%" aria-hidden="true">★★★★★</span>`;
 
     // Hiển thị ảnh sản phẩm (hỗ trợ cả SVG mặc định lẫn image_url do Admin nhập)
     function prodVisual(p, opts = {}) {
-        if (p.image_url) {
-            return `<img src="${esc(p.image_url)}" alt="${esc(p.name)}" style="width:100%;height:100%;object-fit:cover;display:block">`;
+        const img = p.image_url || p.image || '';
+        if (img) {
+            return `<img src="${esc(img)}" alt="${esc(p.name || p.alt || '')}" style="width:100%;height:100%;object-fit:cover;display:block" loading="lazy">`;
         }
         const sp = p.sp || {
             paper: 'pink',
@@ -602,9 +622,9 @@
             kw = (q.q || '').trim();
 
         let l = prods.filter(p =>
-            (!tag || (p.tags || []).includes(tag)) &&
+            (!tag || productTags(p).includes(tag)) &&
             priceOk(p, price) &&
-            (!kw || norm(p.name + ' ' + (p.tags || []).map(t => cats[t] || '').join(' ')).includes(norm(kw)))
+            (!kw || norm(p.name + ' ' + productTags(p).map(t => cats[t] || '').join(' ')).includes(norm(kw)))
         );
 
         const cmp = {
@@ -635,7 +655,7 @@
                         <a href="${href({ tag: '' })}" class="${tag ? '' : 'on'}">Tất cả<small>${prods.length}</small></a>
                         ${Object.keys(cats).map(k => `
                             <a href="${href({ tag: k })}" class="${tag === k ? 'on' : ''}">
-                                ${esc(cats[k])}<small>${prods.filter(p => (p.tags || []).includes(k)).length}</small>
+                                ${esc(cats[k])}<small>${prods.filter(p => productTags(p).includes(k)).length}</small>
                             </a>`).join('')}
                     </div>
                     <div class="grp">
