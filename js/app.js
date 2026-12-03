@@ -267,6 +267,7 @@
                         <li><a class="n home" href="#/clerk/dashboard" data-nav="clerk-dashboard">${ic('home')}Tổng quan</a></li>
                         <li><a class="n" href="#/clerk/orders" data-nav="clerk-orders">Quản lý đơn hàng</a></li>
                         <li><a class="n" href="#/clerk/products" data-nav="clerk-products">Kho &amp; Sản phẩm</a></li>
+                        <li><a class="n" href="#/tai-khoan" data-nav="tai-khoan">Tài khoản</a></li>
                         <li style="margin-left:auto"><button class="n" type="button" data-logout>Đăng xuất (${esc(S.user.name)})</button></li>
                     </ul>
                 </div>`;
@@ -281,6 +282,7 @@
                         <li><a class="n" href="#/admin/categories" data-nav="admin-categories">Danh mục</a></li>
                         <li><a class="n" href="#/admin/users" data-nav="admin-users">Người dùng</a></li>
                         <li><a class="n" href="#/admin/orders" data-nav="admin-orders">Đơn hàng</a></li>
+                        <li><a class="n" href="#/tai-khoan" data-nav="tai-khoan">Tài khoản</a></li>
                         <li style="margin-left:auto"><button class="n" type="button" data-logout>Đăng xuất (${esc(S.user.name)})</button></li>
                     </ul>
                 </div>`;
@@ -339,6 +341,7 @@
     }
 
     function openDrawer() {
+        closeAuth();
         $('#ov').classList.add('on');
         $('#drawer').classList.add('on');
         $('#drawer').setAttribute('aria-hidden', 'false');
@@ -347,7 +350,47 @@
     function closeAll() {
         $('#drawer').classList.remove('on');
         $('#drawer').setAttribute('aria-hidden', 'true');
+        closeAuth();
         $('#ov').classList.remove('on');
+    }
+
+    let authPending = null;
+
+    function setAuthTab(kind) {
+        const isLogin = kind !== 'register';
+        $$('#authModal [data-auth-tab]').forEach(b => {
+            const on = (b.dataset.authTab === 'login') === isLogin;
+            b.classList.toggle('on', on);
+            if (b.getAttribute('role') === 'tab') b.setAttribute('aria-selected', on);
+        });
+        $$('#authModal [data-auth-pane]').forEach(p => {
+            p.classList.toggle('on', p.dataset.authPane === (isLogin ? 'login' : 'register'));
+        });
+    }
+
+    function openAuth(kind = 'login', pending = null) {
+        authPending = pending;
+        setAuthTab(kind);
+        $('#drawer').classList.remove('on');
+        $('#drawer').setAttribute('aria-hidden', 'true');
+        $('#ov').classList.add('on');
+        $('#authModal').classList.add('on');
+        $('#authModal').setAttribute('aria-hidden', 'false');
+        const first = $('#authModal .auth-pane.on input');
+        if (first) setTimeout(() => first.focus(), 50);
+    }
+
+    function closeAuth() {
+        $('#authModal').classList.remove('on');
+        $('#authModal').setAttribute('aria-hidden', 'true');
+        authPending = null;
+    }
+
+    function requireUser(pending) {
+        if (S.user) return true;
+        openAuth('login', pending);
+        toast('Vui lòng đăng nhập để tiếp tục');
+        return false;
     }
 
     /* ---------- thành phần dùng chung ---------- */
@@ -448,11 +491,11 @@
             </a>`).join('');
 
         const svc = [
-            ['truck', 'Giao hoa nhanh', 'Trong 2 - 4 giờ tại Đà Nẵng'],
-            ['shield', 'Hoa tươi mỗi ngày', 'Cam kết hoa luôn tươi mới'],
-            ['gift', 'Thanh toán an toàn', 'Đa dạng hình thức thanh toán'],
-            ['phone', 'Hỗ trợ 24/7', 'Luôn sẵn sàng hỗ trợ bạn']
-        ].map(r => `<a href="#/dich-vu"><span class="ic">${ic(r[0])}</span><span><b>${r[1]}</b><small>${r[2]}</small></span><span class="go">${ic('right')}</span></a>`).join('');
+            ['truck', 'Giao hoa nhanh', 'Giao trong 2 - 4 giờ tại Đà Nẵng.'],
+            ['shield', 'Hoa tươi mỗi ngày', 'Hoa được cắm trong ngày.'],
+            ['gift', 'Thanh toán an toàn', 'Thanh toán khi nhận hoa, chuyển khoản hoặc ví điện tử.'],
+            ['phone', 'Hỗ trợ 24/7', 'Gửi lời nhắn ở trang liên hệ bất cứ lúc nào.']
+        ].map(r => `<div class="svc-item"><span class="ic">${ic(r[0])}</span><span><b>${r[1]}</b><small>${r[2]}</small></span></div>`).join('');
 
         return `
         <div class="wrap">
@@ -880,30 +923,17 @@
     function vAccount() {
         if (!S.user) {
             return page(`
-                ${crumb([['Trang chủ', '#/'], ['Tài khoản']])}
+                ${crumb([['Trang chủ', '#/']])}
                 <h1 class="page-t">Tài khoản</h1>
-                <p class="lead">Đăng nhập để mua sắm, theo dõi đơn hàng hoặc truy cập khu vực nhân viên/quản trị.</p>
-                <div class="acc">
-                    <form class="box" data-form="login" novalidate>
-                        <h2>Đăng nhập</h2>
-                        ${fld('lemail', 'Email', { req: 1, type: 'email' })}
-                        ${fld('lpass', 'Mật khẩu', { req: 1, type: 'password' })}
-                        <button class="btn" type="submit" style="width:100%">Đăng nhập</button>
-                        <p class="hint" style="margin-top:10px">
-                            Tài khoản mẫu: <b>admin@bloomie.vn</b> / <b>123456</b> (Admin) hoặc <b>clerk@bloomie.vn</b> / <b>123456</b> (Nhân viên).
-                        </p>
-                    </form>
-                    <form class="box" data-form="register" novalidate>
-                        <h2>Tạo tài khoản khách hàng</h2>
-                        ${fld('rname', 'Họ và tên', { req: 1 })}
-                        ${fld('remail', 'Email', { req: 1, type: 'email' })}
-                        ${fld('rpass', 'Mật khẩu (ít nhất 6 ký tự)', { req: 1, type: 'password' })}
-                        <button class="btn" type="submit" style="width:100%">Đăng ký</button>
-                    </form>
+                <p class="lead">Đăng nhập để quản lý thông tin, theo dõi đơn hàng hoặc truy cập khu vực nhân viên/quản trị.</p>
+                <div class="box" style="max-width:420px">
+                    <button class="btn" type="button" data-open-auth="login" style="width:100%;margin-bottom:10px">Đăng nhập</button>
+                    <button class="btn o" type="button" data-open-auth="register" style="width:100%">Đăng ký tài khoản</button>
                 </div>`);
         }
 
-        const u = S.user, mine = orders().filter(o => o.email === u.email);
+        const u = S.user, role = u.role || 'customer';
+        const roleLabel = role === 'admin' ? 'Quản trị viên' : role === 'clerk' ? 'Nhân viên' : 'Khách hàng';
         return page(`
             ${crumb([['Trang chủ', '#/'], ['Tài khoản']])}
             <h1 class="page-t">Xin chào, ${esc(u.name)}</h1>
@@ -911,18 +941,89 @@
                 <form class="box" data-form="profile" novalidate>
                     <h2>Thông tin cá nhân</h2>
                     ${fld('pname', 'Họ và tên', { req: 1, val: u.name })}
-                    ${fld('pemail', 'Email', { type: 'email', val: u.email, attr: 'readonly' })}
+                    ${fld('pemail', 'Email đăng nhập', { req: 1, type: 'email', val: u.email })}
                     ${fld('pphone', 'Số điện thoại', { type: 'tel', val: u.phone })}
                     ${fld('paddr', 'Địa chỉ giao hoa', { val: u.address })}
+                    <div class="f">
+                        <label>Vai trò</label>
+                        <input type="text" value="${esc(roleLabel)}" readonly>
+                        <span class="hint">Bạn không thể tự thay đổi vai trò tài khoản.</span>
+                    </div>
+                    <h2 style="margin-top:18px">Đổi mật khẩu</h2>
+                    <p class="hint" style="margin-top:0">Để trống nếu không muốn đổi mật khẩu.</p>
+                    ${fld('pold', 'Mật khẩu hiện tại', { type: 'password' })}
+                    ${fld('pnew', 'Mật khẩu mới (ít nhất 6 ký tự)', { type: 'password' })}
+                    ${fld('pnew2', 'Nhập lại mật khẩu mới', { type: 'password' })}
                     <div class="buy" style="margin-top:4px">
                         <button class="btn" type="submit">Lưu thay đổi</button>
                         <button class="btn o" type="button" data-logout>Đăng xuất</button>
                     </div>
+                    <button class="btn btn-danger" type="button" data-del-account style="width:100%;margin-top:14px">Xóa tài khoản</button>
                 </form>
                 <div class="box">
-                    <h2>Lịch sử đơn hàng của bạn</h2>
-                    ${mine.length ? mine.map(ordRow).join('') : `<p class="hint">Bạn chưa có đơn hàng nào.</p><a class="cta" href="#/san-pham">Chọn hoa ngay</a>`}
+                    <h2>Theo dõi đơn hàng</h2>
+                    <p class="hint" style="margin-top:0">Xem lịch sử và tình trạng đơn đã đặt.</p>
+                    <a class="cta" href="#/theo-doi-don">Mở theo dõi đơn hàng${ic('arrow')}</a>
                 </div>
+            </div>`);
+    }
+
+    function vTrackOrders(q = {}) {
+        if (!S.user) {
+            return page(`
+                ${crumb([['Trang chủ', '#/'], ['Theo dõi đơn hàng']])}
+                <h1 class="page-t">Theo dõi đơn hàng</h1>
+                <p class="lead">Đăng nhập để xem lịch sử và tình trạng đơn hàng của bạn.</p>
+                <div class="box" style="max-width:420px">
+                    <button class="btn" type="button" data-open-auth="login" style="width:100%">Đăng nhập để xem đơn</button>
+                </div>`);
+        }
+
+        const u = S.user;
+        const mine = orders().filter(o => o.email === u.email);
+        const lookup = (q.id || '').trim().toUpperCase();
+        const filtered = lookup ? mine.filter(o => o.id.toUpperCase().includes(lookup)) : mine;
+
+        return page(`
+            ${crumb([['Trang chủ', '#/'], ['Theo dõi đơn hàng']])}
+            <h1 class="page-t">Theo dõi đơn hàng</h1>
+            <p class="lead">Xem đơn đã đặt, lịch sử và tình trạng xử lý.</p>
+            <div class="box">
+                <form class="track-find" data-form="track-find" novalidate>
+                    <div class="f" style="margin:0;flex:1">
+                        <label for="oid">Mã đơn hàng</label>
+                        <input id="oid" name="oid" type="text" placeholder="Ví dụ: BL123456" value="${esc(q.id || '')}">
+                    </div>
+                    <button class="btn" type="submit">Tìm đơn</button>
+                    ${lookup ? `<a class="btn o" href="#/theo-doi-don">Xóa lọc</a>` : ''}
+                </form>
+            </div>
+            <div class="box">
+                <h2>Lịch sử đơn hàng (${filtered.length})</h2>
+                ${filtered.length
+                    ? filtered.map(o => {
+                        const [st, cls] = statusOf(o);
+                        const curStep = STATUS_STEP[o.status] ?? 0;
+                        return `
+                        <div class="ord-track">
+                            <div class="ord-track-h">
+                                <div>
+                                    <a href="#/don-hang/${o.id}"><b>${o.id}</b></a>
+                                    <small>${dt(o.created)} · ${o.items.reduce((a, i) => a + i.q, 0)} sản phẩm · ${money(o.totals.total)}</small>
+                                </div>
+                                <span class="st ${cls}">${st}</span>
+                            </div>
+                            ${o.cancelled || o.status === 'Cancelled'
+                                ? `<p class="hint" style="margin:8px 0 0">Đơn hàng này đã được hủy.</p>`
+                                : `<ol class="tl compact">${STEPS.map((s, i) => `<li class="${i <= curStep ? 'on' : ''}">${s}</li>`).join('')}</ol>`}
+                            <div class="ord-track-a">
+                                <a class="btn btn-sm" href="#/don-hang/${o.id}">Xem chi tiết</a>
+                            </div>
+                        </div>`;
+                    }).join('')
+                    : `<p class="hint">${lookup ? 'Không tìm thấy đơn hàng khớp mã đã nhập.' : 'Bạn chưa có đơn hàng nào.'}</p>
+                       ${lookup ? '' : '<a class="cta" href="#/san-pham">Chọn hoa ngay</a>'}`
+                }
             </div>`);
     }
 
@@ -969,6 +1070,15 @@
         }
         save();
         counts();
+        syncRoleChrome();
+        const pending = authPending;
+        closeAuth();
+        $('#ov').classList.remove('on');
+
+        if (pending && typeof pending === 'function') {
+            pending();
+            return;
+        }
         if (S.user.role === 'clerk') location.hash = '#/clerk/dashboard';
         else if (S.user.role === 'admin') location.hash = '#/admin/dashboard';
         else route();
@@ -984,12 +1094,36 @@
         return page(`
             ${crumb([['Trang chủ', '#/'], ['Liên hệ']])}
             <h1 class="page-t">Liên hệ Bloomie</h1>
-            <form class="box" data-form="contact" novalidate style="max-width:640px">
-                ${fld('cname', 'Họ và tên', { req: 1, val: S.user && S.user.name })}
-                ${fld('cmail', 'Email', { req: 1, type: 'email', val: S.user && S.user.email })}
-                ${fld('cmsg', 'Nội dung', { req: 1, tag: 'textarea', attr: 'rows="4"' })}
-                <button class="btn" type="submit">Gửi lời nhắn</button>
-            </form>`);
+            <div class="contact-layout">
+                <div class="box contact-info">
+                    <h2>Thông tin liên lạc</h2>
+                    <ul class="contact-list">
+                        <li>
+                            <span class="ic">${ic('phone')}</span>
+                            <span><b>Hotline</b><a href="tel:0905123456">0905 123 456</a><small>Hỗ trợ 24/7</small></span>
+                        </li>
+                        <li>
+                            <span class="ic">${ic('pin')}</span>
+                            <span><b>Địa chỉ</b><span>123 Nguyễn Văn Linh, Đà Nẵng</span></span>
+                        </li>
+                        <li>
+                            <span class="ic">${ic('heart')}</span>
+                            <span><b>Facebook</b><a href="https://facebook.com/bloomie.vn" target="_blank" rel="noopener">facebook.com/bloomie.vn</a></span>
+                        </li>
+                        <li>
+                            <span class="ic">${ic('phone')}</span>
+                            <span><b>Zalo</b><a href="https://zalo.me/0905123456" target="_blank" rel="noopener">0905 123 456</a></span>
+                        </li>
+                    </ul>
+                </div>
+                <form class="box" data-form="contact" novalidate>
+                    <h2>Gửi lời nhắn</h2>
+                    ${fld('cname', 'Họ và tên', { req: 1, val: S.user && S.user.name })}
+                    ${fld('cmail', 'Email', { req: 1, type: 'email', val: S.user && S.user.email })}
+                    ${fld('cmsg', 'Nội dung', { req: 1, tag: 'textarea', attr: 'rows="4"' })}
+                    <button class="btn" type="submit">Gửi lời nhắn</button>
+                </form>
+            </div>`);
     }
 
     function vService() {
@@ -1432,6 +1566,12 @@
             case 'tai-khoan':
                 html = vAccount();
                 title = 'Tài khoản | Bloomie';
+                nav = 'tai-khoan';
+                break;
+            case 'theo-doi-don':
+                html = vTrackOrders(q);
+                title = 'Theo dõi đơn hàng | Bloomie';
+                nav = 'theo-doi-don';
                 break;
             case 'yeu-thich':
                 html = vFav();
@@ -1485,7 +1625,18 @@
     };
 
     $('#ov').onclick = closeAll;
-    $('#btnCart').onclick = openDrawer;
+    $('#authModal').addEventListener('click', e => {
+        if (e.target === $('#authModal')) closeAll();
+    });
+    $('#btnCart').onclick = () => {
+        if (!requireUser(() => openDrawer())) return;
+        openDrawer();
+    };
+    $('#btnAcc').addEventListener('click', e => {
+        if (S.user) return;
+        e.preventDefault();
+        openAuth('login');
+    });
 
     document.addEventListener('change', e => {
         if (e.target.id === 'sortSel') {
@@ -1622,12 +1773,30 @@
         }
         $$('.has-menu.open').forEach(m => m.classList.remove('open'));
 
-        if (c('[data-close]')) { closeAll(); return; }
-        if (c('[data-checkout]')) { closeAll(); location.hash = '#/thanh-toan'; return; }
-        if (el = c('[data-add]')) { addToCart(+el.dataset.add, 'M', 1); return; }
+        if (c('[data-close]') || c('[data-auth-close]')) { closeAll(); return; }
+        if (el = c('[data-auth-tab]')) { setAuthTab(el.dataset.authTab); return; }
+        if (el = c('[data-open-auth]')) { openAuth(el.dataset.openAuth || 'login'); return; }
+        if (c('[data-checkout]')) {
+            if (!requireUser(() => { closeAll(); location.hash = '#/thanh-toan'; })) return;
+            closeAll(); location.hash = '#/thanh-toan'; return;
+        }
+        if (el = c('[data-add]')) {
+            const id = +el.dataset.add;
+            if (!requireUser(() => addToCart(id, 'M', 1))) return;
+            addToCart(id, 'M', 1); return;
+        }
 
         if (el = c('[data-fav]')) {
-            const id = +el.dataset.fav, i = S.favs.indexOf(id);
+            const id = +el.dataset.fav;
+            if (!requireUser(() => {
+                const i = S.favs.indexOf(id);
+                if (i < 0) { S.favs.push(id); toast('Đã thêm vào yêu thích'); }
+                else S.favs.splice(i, 1);
+                save(); counts(); bump($('#favN'));
+                if (location.hash.startsWith('#/yeu-thich')) route();
+                else $$(`[data-fav="${id}"]`).forEach(b => { b.classList.toggle('on', S.favs.includes(id)); b.setAttribute('aria-pressed', S.favs.includes(id)); });
+            })) return;
+            const i = S.favs.indexOf(id);
             if (i < 0) { S.favs.push(id); toast('Đã thêm vào yêu thích'); }
             else S.favs.splice(i, 1);
             save(); counts(); bump($('#favN'));
@@ -1644,8 +1813,30 @@
             updateDetail();
             return;
         }
-        if (c('[data-addd]')) { addToCart(D.id, D.size, D.qty); return; }
-        if (c('[data-buy]')) { addToCart(D.id, D.size, D.qty); location.hash = '#/thanh-toan'; return; }
+        if (c('[data-addd]')) {
+            if (!requireUser(() => addToCart(D.id, D.size, D.qty))) return;
+            addToCart(D.id, D.size, D.qty); return;
+        }
+        if (c('[data-buy]')) {
+            if (!requireUser(() => { addToCart(D.id, D.size, D.qty); location.hash = '#/thanh-toan'; })) return;
+            addToCart(D.id, D.size, D.qty); location.hash = '#/thanh-toan'; return;
+        }
+        if (c('[data-del-account]')) {
+            if (!S.user) return;
+            if (!confirm('Bạn chắc chắn muốn xóa tài khoản? Thao tác này không hoàn tác.')) return;
+            const em = S.user.email;
+            const db = users();
+            delete db[em];
+            LS.set('bl_users', db);
+            S.user = null;
+            save();
+            counts();
+            syncRoleChrome();
+            toast('Đã xóa tài khoản');
+            location.hash = '#/';
+            route();
+            return;
+        }
         if (el = c('[data-inc]')) { changeQty(el.dataset.inc, 1); return; }
         if (el = c('[data-dec]')) { changeQty(el.dataset.dec, -1); return; }
         if (el = c('[data-rm]')) { delete S.cart[el.dataset.rm]; save(); renderDrawer(); return; }
@@ -1691,20 +1882,92 @@
             case 'login': doAuth(form, 'login'); break;
             case 'register': doAuth(form, 'register'); break;
             case 'profile': {
-                if (!validate(form, { pname: rLen(2, 'Vui lòng nhập họ tên') })) return;
-                const f = form.elements, db = users();
-                S.user = { ...S.user, name: f.pname.value.trim(), phone: f.pphone.value.trim(), address: f.paddr.value.trim() };
-                if (db[S.user.email]) {
-                    db[S.user.email] = { ...db[S.user.email], name: S.user.name, phone: S.user.phone, address: S.user.address };
+                (async () => {
+                    if (!validate(form, {
+                        pname: rLen(2, 'Vui lòng nhập họ tên'),
+                        pemail: rMail
+                    })) return;
+
+                    const f = form.elements;
+                    const db = users();
+                    const oldEmail = S.user.email;
+                    const newEmail = f.pemail.value.trim().toLowerCase();
+                    const name = f.pname.value.trim();
+                    const phone = f.pphone.value.trim();
+                    const address = f.paddr.value.trim();
+                    const oldPass = (f.pold.value || '').trim();
+                    const newPass = (f.pnew.value || '').trim();
+                    const newPass2 = (f.pnew2.value || '').trim();
+
+                    if (!db[oldEmail]) {
+                        toast('Không tìm thấy tài khoản');
+                        return;
+                    }
+
+                    if (newEmail !== oldEmail && db[newEmail]) {
+                        setErr(form, 'pemail', 'Email này đã được sử dụng');
+                        return;
+                    }
+
+                    let nextHash = db[oldEmail].hash;
+                    if (newPass || newPass2 || oldPass) {
+                        if (!oldPass) {
+                            setErr(form, 'pold', 'Nhập mật khẩu hiện tại để đổi mật khẩu');
+                            return;
+                        }
+                        if (db[oldEmail].hash !== await sha(oldPass)) {
+                            setErr(form, 'pold', 'Mật khẩu hiện tại chưa đúng');
+                            return;
+                        }
+                        if (newPass.length < 6) {
+                            setErr(form, 'pnew', 'Mật khẩu mới ít nhất 6 ký tự');
+                            return;
+                        }
+                        if (newPass !== newPass2) {
+                            setErr(form, 'pnew2', 'Mật khẩu nhập lại chưa khớp');
+                            return;
+                        }
+                        nextHash = await sha(newPass);
+                    }
+
+                    // Giữ nguyên role — clerk & khách không được tự sửa role
+                    const role = db[oldEmail].role || S.user.role || 'customer';
+                    const nextUser = {
+                        name,
+                        phone,
+                        address,
+                        hash: nextHash,
+                        role
+                    };
+
+                    if (newEmail !== oldEmail) {
+                        delete db[oldEmail];
+                        db[newEmail] = nextUser;
+                        // Cập nhật email trên đơn hàng cũ của user
+                        const list = orders().map(o => o.email === oldEmail ? { ...o, email: newEmail } : o);
+                        LS.set('bl_orders', list);
+                    } else {
+                        db[oldEmail] = nextUser;
+                    }
                     LS.set('bl_users', db);
-                }
-                save(); counts(); toast('Đã lưu thông tin');
+
+                    S.user = { email: newEmail, name, phone, address, role };
+                    save();
+                    counts();
+                    toast(newPass ? 'Đã cập nhật tài khoản và mật khẩu' : 'Đã lưu thông tin tài khoản');
+                    route();
+                })();
                 break;
             }
             case 'contact': {
                 if (!validate(form, { cname: rLen(2, 'Vui lòng nhập họ tên'), cmail: rMail, cmsg: rLen(5, 'Vui lòng nhập nội dung') })) return;
                 form.reset();
                 toast('Đã gửi lời nhắn. Bloomie sẽ phản hồi sớm.');
+                break;
+            }
+            case 'track-find': {
+                const id = (form.elements.oid.value || '').trim();
+                location.hash = '#/theo-doi-don' + (id ? '?id=' + encodeURIComponent(id) : '');
                 break;
             }
             case 'admin-prod': {
