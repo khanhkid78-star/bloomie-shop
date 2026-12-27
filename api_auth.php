@@ -58,14 +58,61 @@ if ($action === 'login' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 if ($action === 'update_profile' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-    $userId  = (int)($data['user_id'] ?? 0);
-    $name    = trim($data['full_name'] ?? '');
+    $userId   = (int)($data['user_id'] ?? 0);
+    $emailKey = trim($data['email_login'] ?? '');
+
+    if ($userId > 0) {
+        $stmt = $conn->prepare("SELECT u.*, r.role_name FROM users u JOIN roles r ON r.role_id = u.role_id WHERE u.user_id = ?");
+        $stmt->execute([$userId]);
+    } else {
+        $stmt = $conn->prepare("SELECT u.*, r.role_name FROM users u JOIN roles r ON r.role_id = u.role_id WHERE u.email = ?");
+        $stmt->execute([$emailKey]);
+    }
+    $user = $stmt->fetch();
+    if (!$user) jsonResponse(['status' => 'error', 'message' => 'Không tìm thấy tài khoản'], 404);
+
+    $name    = trim($data['full_name'] ?? $user['full_name']);
     $phone   = trim($data['phone'] ?? '');
     $address = trim($data['address'] ?? '');
+    $email   = trim($data['email'] ?? $user['email']);
+    $oldPass = $data['old_password'] ?? '';
+    $newPass = $data['new_password'] ?? '';
 
-    $stmt = $conn->prepare("UPDATE users SET full_name=?, phone=?, address=? WHERE user_id=?");
-    $stmt->execute([$name, $phone, $address, $userId]);
-    jsonResponse(['status' => 'success', 'message' => 'Cập nhật thành công']);
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        jsonResponse(['status' => 'error', 'message' => 'Email chưa đúng định dạng'], 400);
+    }
+
+    $hash = $user['password'];
+    if ($newPass !== '') {
+        if (!password_verify($oldPass, $user['password'])) {
+            jsonResponse(['status' => 'error', 'message' => 'Mật khẩu hiện tại chưa đúng'], 400);
+        }
+        if (strlen($newPass) < 6) {
+            jsonResponse(['status' => 'error', 'message' => 'Mật khẩu mới ít nhất 6 ký tự'], 400);
+        }
+        $hash = password_hash($newPass, PASSWORD_DEFAULT);
+    }
+
+    $dup = $conn->prepare("SELECT user_id FROM users WHERE (email = ? OR username = ?) AND user_id <> ?");
+    $dup->execute([$email, $email, $user['user_id']]);
+    if ($dup->fetch()) jsonResponse(['status' => 'error', 'message' => 'Email này đã được sử dụng'], 409);
+
+    $upd = $conn->prepare("UPDATE users SET full_name=?, phone=?, address=?, email=?, username=?, password=? WHERE user_id=?");
+    $upd->execute([$name, $phone ?: null, $address ?: null, $email, $email, $hash, $user['user_id']]);
+
+    jsonResponse([
+        'status'  => 'success',
+        'message' => 'Đã lưu thông tin tài khoản',
+        'user'    => [
+            'id'        => (int)$user['user_id'],
+            'email'     => $email,
+            'name'      => $name,
+            'full_name' => $name,
+            'phone'     => $phone,
+            'address'   => $address,
+            'role'      => $user['role_name']
+        ]
+    ]);
 }
 
 jsonResponse(['status' => 'error', 'message' => 'Action không hợp lệ'], 400);

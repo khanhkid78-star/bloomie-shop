@@ -37,7 +37,7 @@ if ($action === 'place' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             $size = $it['size'] ?? 'M';
             $qty  = max(1, (int)$it['qty']);
 
-            $stmt = $conn->prepare("SELECT product_id, product_name, price, stock FROM products WHERE product_id=? AND is_active=1 FOR UPDATE");
+            $stmt = $conn->prepare("SELECT product_id, product_name, price, stock FROM products WHERE product_id=? AND (is_active=1 OR is_active IS NULL) FOR UPDATE");
             $stmt->execute([$pid]);
             $p = $stmt->fetch();
             if (!$p) throw new Exception("Sản phẩm #$pid không tồn tại");
@@ -93,6 +93,12 @@ if ($action === 'place' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
         // 3. Tạo mã đơn
         $order_code = 'BLM-' . date('Ymd') . '-' . strtoupper(substr(uniqid(), -4));
+
+        if ($user_id) {
+            $chk = $conn->prepare("SELECT user_id FROM users WHERE user_id=?");
+            $chk->execute([$user_id]);
+            if (!$chk->fetchColumn()) $user_id = null;
+        }
 
         // 4. Insert order
         $stmt = $conn->prepare("

@@ -61,8 +61,16 @@
     const API = {
         async get(url) {
             const r = await fetch(url);
-            if (!r.ok) throw new Error('Network error ' + r.status);
-            return r.json();
+            const text = await r.text();
+            let data;
+            try { data = JSON.parse(text); }
+            catch (e) {
+                throw new Error('API không trả JSON. Mở ' + url + ' trên trình duyệt. ' + text.slice(0, 160));
+            }
+            if (!r.ok || data.status === 'error') {
+                throw new Error(data.message || ('Network error ' + r.status));
+            }
+            return data;
         },
         async post(url, body) {
             const r = await fetch(url, {
@@ -85,6 +93,9 @@
             if (res.status === 'success' && Array.isArray(res.data)) {
                 PRODUCTS_CACHE = res.data.map(p => ({
                     ...p,
+                    // API trả 'image', frontend dùng 'image_url'
+                    image_url: p.image_url || p.image || '',
+                    image: p.image_url || p.image || '',
                     sp: p.sp ? { ...p.sp, alt: p.alt || (p.sp && p.sp.alt) || p.name } : null
                 }));
                 // tương thích code cũ dùng biến toàn cục P
@@ -131,10 +142,136 @@
     const users = () => LS.get('bl_users', {});
     const orders = () => LS.get('bl_orders', []);
 
+    let myOrders = null;
+
+    let proofDraft = null;
+    let proofTicket = 0;
+
+    function fileToJpeg(file) {
+        return new Promise((resolve, reject) => {
+            const img = new Image();
+            const url = URL.createObjectURL(file);
+            img.onload = () => {
+                const maxW = 960, maxH = 1280;
+                let w = img.naturalWidth || img.width;
+                let h = img.naturalHeight || img.height;
+                const s = Math.min(1, maxW / w, maxH / h);
+                w = Math.max(1, Math.round(w * s));
+                h = Math.max(1, Math.round(h * s));
+                const c = document.createElement('canvas');
+                c.width = w;
+                c.height = h;
+                const ctx = c.getContext('2d');
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(0, 0, w, h);
+                ctx.drawImage(img, 0, 0, w, h);
+                URL.revokeObjectURL(url);
+                resolve(c.toDataURL('image/jpeg', 0.8));
+            };
+            img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Ảnh không đọc được')); };
+            img.src = url;
+        });
+    }
+
+    function payBox(o) {
+        if (o.pay !== 'bank') return '';
+        const draft = proofDraft && String(proofDraft.id) === String(o.id) ? proofDraft.url : '';
+        const src = draft || o.proof || '';
+        const canEdit = !o.cancelled && o.status !== 'Cancelled';
+        return `
+        <aside class="box paybox">
+            <h2>Chuyển khoản</h2>
+            <p class="hint" style="margin-top:0">Quét mã QR. Nội dung chuyển khoản ghi mã đơn <b>${esc(o.id)}</b>.</p>
+                        <div class="qr-slot" style="position:relative;width:100%;height:220px;max-height:220px;overflow:hidden">
+                <img src="images/payment-qr.png" alt="Mã QR thanh toán" style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain;object-position:center" onerror="this.hidden=true;this.nextElementSibling.hidden=false">
+                <div class="qr-fallback" hidden>
+                    <span>Chỗ đặt ảnh QR</span>
+                    <small>Thay bằng file images/payment-qr.png</small>
+                </div>
+            </div>
+            <h2 style="margin-top:16px">Minh chứng thanh toán</h2>
+            ${src
+                ? `<div class="proof-frame" style="position:relative;width:100%;height:220px;max-height:220px;overflow:hidden"><img src="${esc(src)}" alt="Ảnh minh chứng chuyển khoản" style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain;object-position:center">${canEdit ? `<button type="button" class="proof-x" data-proof-del="${esc(o.id)}" aria-label="Xóa minh chứng">${ic('x')}</button>` : ''}</div>`
+                : `<p class="hint">Chưa có ảnh minh chứng.</p>`}
+            ${canEdit ? `<label class="btn o proof-up">Tải ảnh minh chứng<input type="file" accept="image/png,image/jpeg,image/webp" data-proof-file="${esc(o.id)}"></label>` : ''}
+        </aside>`;
+    }
+
+    const DB_STATUS = {
+        pending: 'Pending', confirmed: 'Processing', preparing: 'Processing',
+        shipping: 'Shipping', delivered: 'Completed', cancelled: 'Cancelled', refunded: 'Cancelled'
+    };
+
+    function normalizeDbOrder(o) {
+        const raw = String(o.status || '').toLowerCase();
+        const st = DB_STATUS[raw] || 'Pending';
+        const items = Array.isArray(o.items) ? o.items.map(i => ({
+            id: i.id || i.product_id || 0,
+            name: i.name || i.product_name || '',
+            size: i.size || i.size_code || 'M',
+            q: Number(i.q != null ? i.q : (i.qty != null ? i.qty : i.quantity)) || 0,
+            u: Number(i.u != null ? i.u : (i.price != null ? i.price : i.unit_price)) || 0
+        })) : [];
+        const created = o.created_at ? new Date(String(o.created_at).replace(' ', 'T')).getTime() : (Number(o.created) || Date.now());
+        return {
+            id: String(o.order_code || o.id || o.order_id),
+            order_id: Number(o.order_id) || 0,
+            name: o.customer_name || o.recipient_name || o.name || '',
+            phone: o.customer_phone || o.phone || '',
+            email: o.customer_email || o.email || '',
+            address: o.shipping_address || o.address || '',
+            date: (o.delivery_date || o.date || '').toString().slice(0, 10),
+            slot: o.delivery_slot || o.slot || '',
+            express: !!(Number(o.is_express) || o.express),
+            pay: o.payment_method || o.pay || 'cod',
+            proof: o.payment_proof || o.proof || '',
+            msg: o.message_card || o.msg || '',
+            note: o.note || '',
+            created,
+            status: st,
+            cancelled: st === 'Cancelled',
+            items,
+            totals: {
+                sub: Number(o.subtotal) || 0,
+                disc: Number(o.discount_amount) || 0,
+                ship: Number(o.shipping_fee) || 0,
+                fast: Number(o.express_fee) || 0,
+                total: Number(o.total_amount) || 0
+            }
+        };
+    }
+
+    async function refreshMyOrders() {
+        if (!S.user) { myOrders = []; return; }
+        const uid = S.user.id || S.user.user_id || 0;
+        const email = S.user.email || '';
+        const res = await API.get('api_orders.php?action=by_user&user_id=' + encodeURIComponent(uid) + '&email=' + encodeURIComponent(email));
+        myOrders = (res.data || []).map(normalizeDbOrder);
+    }
+
+    function findOrder(id) {
+        const pools = [];
+        if (Array.isArray(myOrders)) pools.push(myOrders);
+        pools.push(orders());
+        for (const list of pools) {
+            const hit = list.find(x => String(x.id) === String(id) || String(x.order_id) === String(id));
+            if (hit) return hit;
+        }
+        return null;
+    }
+
     const catMap = () => {
         const m = {};
         getCategories().forEach(c => { m[c.id] = c.name; });
         return m;
+    };
+
+    const productTags = p => {
+        const t = Array.isArray(p.tags) ? p.tags.slice() : (p.tags ? String(p.tags).split(',') : []);
+        [p.category_slug, p.category].forEach(x => {
+            if (x && !t.includes(String(x))) t.push(String(x));
+        });
+        return t.map(s => String(s).trim()).filter(Boolean);
     };
 
     const byId = id => getProducts().find(p => p.id == id);
@@ -143,8 +280,9 @@
 
     // Hiển thị ảnh sản phẩm (hỗ trợ cả SVG mặc định lẫn image_url do Admin nhập)
     function prodVisual(p, opts = {}) {
-        if (p.image_url) {
-            return `<img src="${esc(p.image_url)}" alt="${esc(p.name)}" style="width:100%;height:100%;object-fit:cover;display:block">`;
+        const img = p.image_url || p.image || '';
+        if (img) {
+            return `<img src="${esc(img)}" alt="${esc(p.name || p.alt || '')}" style="width:100%;height:100%;object-fit:cover;display:block" loading="lazy">`;
         }
         const sp = p.sp || {
             paper: 'pink',
@@ -602,9 +740,9 @@
             kw = (q.q || '').trim();
 
         let l = prods.filter(p =>
-            (!tag || (p.tags || []).includes(tag)) &&
+            (!tag || productTags(p).includes(tag)) &&
             priceOk(p, price) &&
-            (!kw || norm(p.name + ' ' + (p.tags || []).map(t => cats[t] || '').join(' ')).includes(norm(kw)))
+            (!kw || norm(p.name + ' ' + productTags(p).map(t => cats[t] || '').join(' ')).includes(norm(kw)))
         );
 
         const cmp = {
@@ -635,7 +773,7 @@
                         <a href="${href({ tag: '' })}" class="${tag ? '' : 'on'}">Tất cả<small>${prods.length}</small></a>
                         ${Object.keys(cats).map(k => `
                             <a href="${href({ tag: k })}" class="${tag === k ? 'on' : ''}">
-                                ${esc(cats[k])}<small>${prods.filter(p => (p.tags || []).includes(k)).length}</small>
+                                ${esc(cats[k])}<small>${prods.filter(p => productTags(p).includes(k)).length}</small>
                             </a>`).join('')}
                     </div>
                     <div class="grp">
@@ -836,6 +974,7 @@
             delivery_slot: f.slot ? f.slot.value : null,
             is_express: express ? 1 : 0,
             message_card: f.msg ? f.msg.value.trim() : '',
+            note: f.note ? f.note.value.trim() : '',
             coupon_code: S.coupon || '',
             user_id: S.user ? (S.user.id || null) : null,
             payment_method: f.pay ? f.pay.value : 'cod'
@@ -844,21 +983,44 @@
         try {
             const res = await API.post('api_checkout.php?action=place', payload);
             if (res.status === 'success') {
+                const T = totals(express);
+                const code = res.order.order_code || res.order.order_id;
+                const saved = orders();
+                saved.unshift({
+                    id: String(code),
+                    order_id: res.order.order_id,
+                    name: payload.customer_name,
+                    phone: payload.customer_phone,
+                    email: payload.customer_email,
+                    address: payload.shipping_address,
+                    date: payload.delivery_date,
+                    slot: payload.delivery_slot,
+                    express: express,
+                    pay: payload.payment_method,
+                    msg: payload.message_card,
+                    note: f.note ? f.note.value.trim() : '',
+                    created: Date.now(),
+                    status: 'Pending',
+                    cancelled: false,
+                    items: L.map(l => ({ id: l.p.id, name: l.p.name, size: l.s, q: l.q, u: l.u })),
+                    totals: T
+                });
+                LS.set('bl_orders', saved);
+
                 S.cart = {};
                 S.coupon = '';
                 save();
                 counts();
                 renderDrawer();
 
-                // Cập nhật stock trên cache local
                 if (PRODUCTS_CACHE) {
                     L.forEach(l => {
                         const p = PRODUCTS_CACHE.find(x => x.id == l.p.id);
                         if (p) p.stock = Math.max(0, Number(p.stock || 0) - l.q);
                     });
                 }
-
-                const code = res.order.order_code || res.order.order_id;
+                
+                myOrders = null;
                 location.hash = '#/don-hang/' + code;
                 toast('Đặt hàng thành công!');
             } else {
@@ -866,7 +1028,7 @@
             }
         } catch (e) {
             console.error(e);
-            toast('Không kết nối được server. Vui lòng thử lại.');
+            toast(e.message || 'Không kết nối được server. Vui lòng thử lại.');
         }
     }
 
@@ -890,13 +1052,17 @@
     };
 
     const dt = ts => new Date(ts).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' });
-    const fdate = s => s.split('-').reverse().join('/');
+    const fdate = s => s ? String(s).slice(0, 10).split('-').reverse().join('/') : '';
 
     function vOrder(id) {
-        const o = orders().find(x => x.id === id);
+        const o = findOrder(id);
         if (!o) {
+            if (S.user && myOrders === null) {
+                return page(crumb([['Trang chủ', '#/'], ['Đơn hàng']]) + empty('Đang tải đơn hàng...'));
+            }
             return page(crumb([['Trang chủ', '#/'], ['Đơn hàng']]) + empty('Không tìm thấy đơn hàng ' + esc(id) + '.', '<a class="cta" href="#/tai-khoan">Tra cứu đơn hàng</a>'));
         }
+
         const [st, cls] = statusOf(o), T = o.totals, fresh = Date.now() - o.created < 30000;
         const curStep = STATUS_STEP[o.status] ?? 0;
 
@@ -927,6 +1093,8 @@
                         </dl>
                     </div>
                 </div>
+
+                <div class="co-side">
                 <aside class="box summary">
                     <h2>Sản phẩm</h2>
                     ${o.items.map(i => {
@@ -939,6 +1107,8 @@
                     <div class="sum t"><span>Tổng cộng</span><b>${money(T.total)}</b></div>
                     ${!o.cancelled && o.status !== 'Cancelled' && curStep < 2 ? `<button class="btn o" style="width:100%;margin-top:12px" data-cancel="${o.id}">Hủy đơn hàng</button>` : ''}
                 </aside>
+                ${payBox(o)}
+                </div>
             </div>`);
     }
 
@@ -1002,8 +1172,15 @@
                 </div>`);
         }
 
-        const u = S.user;
-        const mine = orders().filter(o => o.email === u.email);
+        if (myOrders === null) {
+            return page(`
+                ${crumb([['Trang chủ', '#/'], ['Theo dõi đơn hàng']])}
+                <h1 class="page-t">Theo dõi đơn hàng</h1>
+                <p class="lead">Xem đơn đã đặt, lịch sử và tình trạng xử lý.</p>
+                <div class="box"><p class="hint" style="margin:0">Đang tải đơn hàng...</p></div>`);
+        }
+
+        const mine = myOrders;
         const lookup = (q.id || '').trim().toUpperCase();
         const filtered = lookup ? mine.filter(o => o.id.toUpperCase().includes(lookup)) : mine;
 
@@ -1673,6 +1850,14 @@
         window.scrollTo({ top: 0 });
         if (!seg[0]) initHero();
         counts();
+
+        if ((seg[0] === 'theo-doi-don' || seg[0] === 'don-hang') && S.user && myOrders === null && !route._loadingOrders) {
+            route._loadingOrders = true;
+            refreshMyOrders().catch(() => { myOrders = []; }).finally(() => {
+                route._loadingOrders = false;
+                route();
+            });
+        }
     }
 
     window.addEventListener('hashchange', route);
@@ -1699,6 +1884,53 @@
     });
 
     document.addEventListener('change', e => {
+
+        if (e.target.matches('[data-proof-file]')) {
+            const id = e.target.dataset.proofFile;
+            const file = e.target.files && e.target.files[0];
+            e.target.value = '';
+            if (!file) return;
+            if (!file.type.startsWith('image/')) { toast('Chỉ nhận file ảnh'); return; }
+            const cur = findOrder(id);
+            if (!cur) { toast('Không tìm thấy đơn hàng'); return; }
+            const ticket = ++proofTicket;
+            const scrollY = window.scrollY; // giữ vị trí cuộn
+            (async () => {
+                try {
+                    const dataUrl = await fileToJpeg(file);
+                    if (ticket !== proofTicket) return;
+                    proofDraft = { id, url: dataUrl };
+                    route({ keepScroll: true, scrollY });
+                    const res = await API.post('api_orders.php?action=upload_proof', {
+                        order_id: cur.order_id || 0,
+                        order_code: cur.id,
+                        image: dataUrl
+                    });
+                    if (ticket !== proofTicket) return;
+                    if (!res || res.status !== 'success') {
+                        proofDraft = null;
+                        toast((res && res.message) || 'Không lưu được minh chứng');
+                        route({ keepScroll: true, scrollY });
+                        return;
+                    }
+                    if (Array.isArray(myOrders)) {
+                        myOrders = myOrders.map(o => String(o.id) === String(cur.id) ? { ...o, proof: res.proof } : o);
+                    }
+                    // cập nhật luôn object local nếu có
+                    if (cur) cur.proof = res.proof;
+                    proofDraft = null;
+                    toast('Đã lưu minh chứng');
+                    route({ keepScroll: true, scrollY });
+                } catch (err) {
+                    if (ticket !== proofTicket) return;
+                    proofDraft = null;
+                    toast(err.message || 'Không lưu được minh chứng');
+                    route({ keepScroll: true, scrollY });
+                }
+            })();
+            return;
+        }
+
         if (e.target.id === 'sortSel') {
             const [pa, qs] = location.hash.slice(1).split('?'), u = new URLSearchParams(qs || '');
             e.target.value ? u.set('sort', e.target.value) : u.delete('sort');
@@ -1914,15 +2146,64 @@
         if (el = c('[data-coupon]')) { S.coupon = el.dataset.coupon; save(); renderDrawer(); toast('Đã nhận mã ' + S.coupon); return; }
 
         if (el = c('[data-cancel]')) {
-            const l = orders().map(o => o.id === el.dataset.cancel ? { ...o, cancelled: true, status: 'Cancelled' } : o);
-            LS.set('bl_orders', l);
-            toast('Đã hủy đơn hàng');
-            route();
+            const id = el.dataset.cancel;
+            const cur = findOrder(id);
+            if (!cur) { toast('Không tìm thấy đơn hàng'); return; }
+            (async () => {
+                try {
+                    const res = await API.post('api_orders.php?action=cancel', {
+                        order_id: cur.order_id || 0,
+                        order_code: cur.id,
+                        reason: 'Khách hủy'
+                    });
+                    if (!res || res.status !== 'success') {
+                        toast((res && res.message) || 'Không hủy được đơn');
+                        return;
+                    }
+                    const mark = o => String(o.id) === String(cur.id) ? { ...o, cancelled: true, status: 'Cancelled' } : o;
+                    if (Array.isArray(myOrders)) myOrders = myOrders.map(mark);
+                    LS.set('bl_orders', orders().map(mark));
+                    toast('Đã hủy đơn hàng');
+                    route();
+                } catch (err) {
+                    toast(err.message || 'Không hủy được đơn');
+                }
+            })();
+            return;
+        }
+
+        if (el = c('[data-proof-del]')) {
+            const id = el.dataset.proofDel;
+            const cur = findOrder(id);
+            const ticket = ++proofTicket;
+            proofDraft = null;
+            (async () => {
+                try {
+                    if (cur && cur.proof) {
+                        const res = await API.post('api_orders.php?action=delete_proof', {
+                            order_id: cur.order_id || 0,
+                            order_code: cur.id
+                        });
+                        if (!res || res.status !== 'success') {
+                            toast((res && res.message) || 'Không xóa được minh chứng');
+                            return;
+                        }
+                        if (Array.isArray(myOrders)) {
+                            myOrders = myOrders.map(o => String(o.id) === String(cur.id) ? { ...o, proof: '' } : o);
+                        }
+                        toast('Đã xóa minh chứng');
+                    }
+                    if (ticket === proofTicket) route();
+                } catch (err) {
+                    toast(err.message || 'Không xóa được minh chứng');
+                }
+            })();
             return;
         }
 
         if (c('[data-logout]')) {
             S.user = null;
+            myOrders = null;
             save();
             counts();
             toast('Đã đăng xuất');
@@ -1949,7 +2230,6 @@
                     })) return;
 
                     const f = form.elements;
-                    const db = users();
                     const oldEmail = S.user.email;
                     const newEmail = f.pemail.value.trim().toLowerCase();
                     const name = f.pname.value.trim();
@@ -1959,63 +2239,47 @@
                     const newPass = (f.pnew.value || '').trim();
                     const newPass2 = (f.pnew2.value || '').trim();
 
-                    if (!db[oldEmail]) {
-                        toast('Không tìm thấy tài khoản');
-                        return;
-                    }
-
-                    if (newEmail !== oldEmail && db[newEmail]) {
-                        setErr(form, 'pemail', 'Email này đã được sử dụng');
-                        return;
-                    }
-
-                    let nextHash = db[oldEmail].hash;
                     if (newPass || newPass2 || oldPass) {
-                        if (!oldPass) {
-                            setErr(form, 'pold', 'Nhập mật khẩu hiện tại để đổi mật khẩu');
-                            return;
-                        }
-                        if (db[oldEmail].hash !== await sha(oldPass)) {
-                            setErr(form, 'pold', 'Mật khẩu hiện tại chưa đúng');
-                            return;
-                        }
-                        if (newPass.length < 6) {
-                            setErr(form, 'pnew', 'Mật khẩu mới ít nhất 6 ký tự');
-                            return;
-                        }
-                        if (newPass !== newPass2) {
-                            setErr(form, 'pnew2', 'Mật khẩu nhập lại chưa khớp');
-                            return;
-                        }
-                        nextHash = await sha(newPass);
+                        if (!oldPass) { setErr(form, 'pold', 'Nhập mật khẩu hiện tại để đổi mật khẩu'); return; }
+                        if (newPass.length < 6) { setErr(form, 'pnew', 'Mật khẩu mới ít nhất 6 ký tự'); return; }
+                        if (newPass !== newPass2) { setErr(form, 'pnew2', 'Mật khẩu nhập lại chưa khớp'); return; }
                     }
 
-                    // Giữ nguyên role — clerk & khách không được tự sửa role
-                    const role = db[oldEmail].role || S.user.role || 'customer';
-                    const nextUser = {
-                        name,
-                        phone,
-                        address,
-                        hash: nextHash,
-                        role
-                    };
-
-                    if (newEmail !== oldEmail) {
-                        delete db[oldEmail];
-                        db[newEmail] = nextUser;
-                        // Cập nhật email trên đơn hàng cũ của user
-                        const list = orders().map(o => o.email === oldEmail ? { ...o, email: newEmail } : o);
-                        LS.set('bl_orders', list);
-                    } else {
-                        db[oldEmail] = nextUser;
+                    try {
+                        const res = await API.post('api_auth.php?action=update_profile', {
+                            user_id: S.user.id || S.user.user_id || 0,
+                            email_login: oldEmail,
+                            full_name: name,
+                            phone,
+                            address,
+                            email: newEmail,
+                            old_password: oldPass,
+                            new_password: newPass
+                        });
+                        if (!res || res.status !== 'success') {
+                            const msg = (res && res.message) || 'Cập nhật thất bại';
+                            if (msg.indexOf('Mật khẩu') >= 0) setErr(form, 'pold', msg);
+                            else if (msg.indexOf('Email') >= 0) setErr(form, 'pemail', msg);
+                            else toast(msg);
+                            return;
+                        }
+                        const u = res.user || {};
+                        S.user = {
+                            ...S.user,
+                            id: u.id || S.user.id,
+                            email: u.email || newEmail,
+                            name: u.name || name,
+                            full_name: u.full_name || name,
+                            phone: u.phone != null ? u.phone : phone,
+                            address: u.address != null ? u.address : address,
+                            role: u.role || S.user.role || 'customer'
+                        };
+                        save();
+                        toast(newPass ? 'Đã cập nhật tài khoản và mật khẩu' : 'Đã lưu thông tin tài khoản');
+                        route();
+                    } catch (err) {
+                        toast(err.message || 'Không kết nối được server');
                     }
-                    LS.set('bl_users', db);
-
-                    S.user = { email: newEmail, name, phone, address, role };
-                    save();
-                    counts();
-                    toast(newPass ? 'Đã cập nhật tài khoản và mật khẩu' : 'Đã lưu thông tin tài khoản');
-                    route();
                 })();
                 break;
             }

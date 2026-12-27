@@ -1,6 +1,24 @@
 <?php
 require_once 'db.php';
 
+function findOrderRow(PDO $conn, array $data) {
+    $id   = (int)($data['order_id'] ?? 0);
+    $code = trim($data['order_code'] ?? '');
+    if ($id > 0) {
+        $s = $conn->prepare('SELECT * FROM orders WHERE order_id = ?');
+        $s->execute([$id]);
+        $row = $s->fetch();
+        if ($row) return $row;
+    }
+    if ($code !== '') {
+        $s = $conn->prepare('SELECT * FROM orders WHERE order_code = ?');
+        $s->execute([$code]);
+        $row = $s->fetch();
+        if ($row) return $row;
+    }
+    return null;
+}
+
 $action = $_GET['action'] ?? '';
 
 if ($action === 'lookup') {
@@ -27,33 +45,119 @@ if ($action === 'lookup') {
 
 if ($action === 'by_user') {
     $user_id = (int)($_GET['user_id'] ?? 0);
-    $stmt = $conn->prepare("
-        SELECT order_id, order_code, total_amount, status, created_at, delivery_date
-        FROM orders WHERE user_id = ? ORDER BY created_at DESC
-    ");
-    $stmt->execute([$user_id]);
-    jsonResponse(['status' => 'success', 'data' => $stmt->fetchAll()]);
+    $email   = trim($_GET['email'] ?? '');
+
+    $where = [];
+    $params = [];
+    if ($user_id > 0) { $where[] = 'o.user_id = ?'; $params[] = $user_id; }
+    if ($email !== '') { $where[] = 'o.customer_email = ?'; $params[] = $email; }
+
+    if (!$where) jsonResponse(['status' => 'success', 'data' => []]);
+
+    $stmt = $conn->prepare("SELECT o.* FROM orders o WHERE " . implode(' OR ', $where) . " ORDER BY o.created_at DESC");
+    $stmt->execute($params);
+    $orders = $stmt->fetchAll();
+
+    if ($orders) {
+        $ids = array_column($orders, 'order_id');
+        $in  = implode(',', array_fill(0, count($ids), '?'));
+        $it  = $conn->prepare("SELECT order_id, product_id, product_name, size_code, quantity, unit_price FROM order_items WHERE order_id IN ($in)");
+        $it->execute($ids);
+        $by = [];
+        foreach ($it->fetchAll() as $row) {
+            $by[$row['order_id']][] = [
+                'id'   => $row['product_id'],
+                'name' => $row['product_name'],
+                'size' => $row['size_code'],
+                'q'    => (int)$row['quantity'],
+                'u'    => (float)$row['unit_price']
+            ];
+        }
+        foreach ($orders as &$o) {
+            $o['items'] = $by[$o['order_id']] ?? [];
+        }
+        unset($o);
+    }
+
+    jsonResponse(['status' => 'success', 'data' => $orders]);
 }
 
 if ($action === 'cancel' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $data = getJsonBody();
-    $order_id = (int)($data['order_id'] ?? 0);
-    $reason   = $data['reason'] ?? 'Khách hủy';
+    $order = findOrderRow($conn, $data);
+    if (!$order) jsonResponse(['status' => 'error', 'message' => 'Không tìm thấy đơn hàng'], 404);
 
-    $stmt = $conn->prepare("SELECT status FROM orders WHERE order_id=?");
-    $stmt->execute([$order_id]);
-    $st = $stmt->fetchColumn();
-    if (!in_array($st, ['pending', 'confirmed'])) {
+    $st = $order['status'];
+    if (!in_array($st, ['pending', 'confirmed', 'preparing'], true)) {
         jsonResponse(['status' => 'error', 'message' => 'Đơn hàng không thể hủy'], 400);
     }
 
-    $conn->prepare("UPDATE orders SET status='cancelled', cancelled_reason=? WHERE order_id=?")
-         ->execute([$reason, $order_id]);
-    $conn->prepare("INSERT INTO order_status_history (order_id, old_status, new_status, note) VALUES (?,?, 'cancelled', ?)")
-         ->execute([$order_id, $st, $reason]);
+    $reason = $data['reason'] ?? 'Khách hủy';
+    $oid = (int)$order['order_id'];
 
-    // (Tùy chọn) hoàn stock lại
+    $conn->prepare("UPDATE orders SET status='cancelled', cancelled_reason=? WHERE order_id=?")
+         ->execute([$reason, $oid]);
+    $conn->prepare("INSERT INTO order_status_history (order_id, old_status, new_status, note) VALUES (?,?, 'cancelled', ?)")
+         ->execute([$oid, $st, $reason]);
+
+    $items = $conn->prepare("SELECT product_id, quantity FROM order_items WHERE order_id=?");
+    $items->execute([$oid]);
+    $back = $conn->prepare("UPDATE products SET stock = stock + ? WHERE product_id=?");
+    foreach ($items->fetchAll() as $it) {
+        if ($it['product_id']) $back->execute([(int)$it['quantity'], (int)$it['product_id']]);
+    }
+
     jsonResponse(['status' => 'success', 'message' => 'Đã hủy đơn hàng']);
+}
+
+if ($action === 'upload_proof' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $data = getJsonBody();
+    $order = findOrderRow($conn, $data);
+    if (!$order) jsonResponse(['status' => 'error', 'message' => 'Không tìm thấy đơn hàng'], 404);
+    if (($order['payment_method'] ?? '') !== 'bank') {
+        jsonResponse(['status' => 'error', 'message' => 'Đơn này không thanh toán chuyển khoản'], 400);
+    }
+
+    $image = $data['image'] ?? '';
+    if (!preg_match('#^data:image/(jpeg|jpg|png|webp);base64,#i', $image)) {
+        jsonResponse(['status' => 'error', 'message' => 'Ảnh không đúng định dạng'], 400);
+    }
+    $bin = base64_decode(substr($image, strpos($image, ',') + 1), true);
+    if ($bin === false || strlen($bin) < 32 || strlen($bin) > 2500000) {
+        jsonResponse(['status' => 'error', 'message' => 'Ảnh quá lớn hoặc bị hỏng'], 400);
+    }
+
+    $dir = __DIR__ . '/uploads/proofs';
+    if (!is_dir($dir) && !mkdir($dir, 0777, true)) {
+        jsonResponse(['status' => 'error', 'message' => 'Không tạo được thư mục uploads/proofs'], 500);
+    }
+
+    $oid = (int)$order['order_id'];
+    $file = $dir . '/' . $oid . '.jpg';
+    if (function_exists('imagecreatefromstring')) {
+        $im = @imagecreatefromstring($bin);
+        if (!$im) jsonResponse(['status' => 'error', 'message' => 'Không đọc được ảnh'], 400);
+        imagejpeg($im, $file, 82);
+        imagedestroy($im);
+    } else {
+        file_put_contents($file, $bin);
+    }
+
+    $rel = 'uploads/proofs/' . $oid . '.jpg';
+    $conn->prepare("UPDATE orders SET payment_proof=? WHERE order_id=?")->execute([$rel, $oid]);
+    jsonResponse(['status' => 'success', 'message' => 'Đã lưu minh chứng', 'proof' => $rel . '?t=' . time()]);
+}
+
+if ($action === 'delete_proof' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $data = getJsonBody();
+    $order = findOrderRow($conn, $data);
+    if (!$order) jsonResponse(['status' => 'error', 'message' => 'Không tìm thấy đơn hàng'], 404);
+
+    $oid = (int)$order['order_id'];
+    $file = __DIR__ . '/uploads/proofs/' . $oid . '.jpg';
+    if (is_file($file)) unlink($file);
+    $conn->prepare("UPDATE orders SET payment_proof=NULL WHERE order_id=?")->execute([$oid]);
+    jsonResponse(['status' => 'success', 'message' => 'Đã xóa minh chứng']);
 }
 
 jsonResponse(['status' => 'error', 'message' => 'Action không hợp lệ'], 400);

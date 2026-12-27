@@ -1946,9 +1946,10 @@ select,
     margin: 10px 0 0;
     color: var(--ink-2);
 }
+
 .co {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 390px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 390px);
     gap: 24px;
     align-items: start;
 }
@@ -3367,3 +3368,78 @@ body.role-staff .acts {
         grid-template-columns: 1fr;
     }
 }
+
+.co-side {
+    min-width: 0;
+    max-width: 390px;
+    overflow: hidden;
+}
+.co-side .summary { position: static; }
+.paybox {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+}
+
+.qr-slot,
+.proof-frame {
+    position: relative;
+    width: 100%;
+    max-width: 100%;
+    height: 220px;
+    min-height: 220px;
+    max-height: 220px;
+    overflow: hidden;
+    border-radius: 12px;
+    background: var(--surface-2);
+}
+.qr-slot { border: 1px dashed var(--line); }
+.proof-frame { border: 1px solid var(--line); margin-top: 4px; }
+
+.qr-slot img,
+.proof-frame img {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    object-position: center;
+    display: block;
+}
+
+.qr-fallback {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    color: var(--ink-2);
+    padding: 16px;
+}
+.qr-fallback span { font-weight: 600; color: var(--ink); }
+.qr-fallback small { margin-top: 4px; }
+
+.proof-x {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 2;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--ink);
+    display: grid;
+    place-items: center;
+    padding: 0;
+    cursor: pointer;
+}
+.proof-x .i { width: 14px; height: 14px; }
+.proof-up { width: 100%; margin-top: 12px; cursor: pointer; }
+.proof-up input { display: none; }
