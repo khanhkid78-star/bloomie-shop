@@ -182,12 +182,12 @@
         <aside class="box paybox">
             <h2>Chuyển khoản</h2>
             <p class="hint" style="margin-top:0">Quét mã QR. Nội dung chuyển khoản ghi mã đơn <b>${esc(o.id)}</b>.</p>
-                        <div class="qr-slot" style="position:relative;width:100%;height:220px;max-height:220px;overflow:hidden">
+            <div class="qr-slot" data-zoom style="position:relative;width:100%;height:220px;max-height:220px;overflow:hidden">
                 <img src="images/payment-qr.png" alt="Mã QR thanh toán" style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain;object-position:center">
             </div>
             <h2 style="margin-top:16px">Minh chứng thanh toán</h2>
             ${src
-                ? `<div class="proof-frame" style="position:relative;width:100%;height:220px;max-height:220px;overflow:hidden"><img src="${esc(src)}" alt="Ảnh minh chứng chuyển khoản" style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain;object-position:center">${canEdit ? `<button type="button" class="proof-x" data-proof-del="${esc(o.id)}" aria-label="Xóa minh chứng">${ic('x')}</button>` : ''}</div>`
+                ? `<div class="proof-frame" data-zoom style="position:relative;width:100%;height:220px;max-height:220px;overflow:hidden"><img src="${esc(src)}" alt="Ảnh minh chứng chuyển khoản" style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain;object-position:center">${canEdit ? `<button type="button" class="proof-x" data-proof-del="${esc(o.id)}" aria-label="Xóa minh chứng">${ic('x')}</button>` : ''}</div>`
                 : `<p class="hint">Chưa có ảnh minh chứng.</p>`}
             ${canEdit ? `<label class="btn o proof-up">Tải ảnh minh chứng<input type="file" accept="image/png,image/jpeg,image/webp" data-proof-file="${esc(o.id)}"></label>` : ''}
         </aside>`;
@@ -1763,8 +1763,27 @@
             </div>`);
     }
 
+    function openImgPreview(src, alt) {
+        let box = document.getElementById('imgPreview');
+        if (!box) {
+            box = document.createElement('div');
+            box.id = 'imgPreview';
+            box.className = 'img-preview';
+            box.innerHTML = `<button type="button" class="img-preview-x" data-preview-close aria-label="Đóng">${ic('x')}</button><img alt="">`;
+            document.body.appendChild(box);
+        }
+        const img = box.querySelector('img');
+        img.src = src;
+        img.alt = alt || '';
+        box.classList.add('on');
+    }
+    function closeImgPreview() {
+        const box = document.getElementById('imgPreview');
+        if (box) box.classList.remove('on');
+    }
+
     /* ---------- router ---------- */
-    function route() {
+    function route(opts) {
         clearInterval(heroT);
         closeAll();
         
@@ -1877,7 +1896,14 @@
         document.title = title;
 
         $$('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === nav));
-        window.scrollTo({ top: 0 });
+
+        if (opts && opts.keepScroll) {
+            const y = opts.scrollY || 0;
+            requestAnimationFrame(() => window.scrollTo(0, y));
+        } else {
+            window.scrollTo({ top: 0 });
+        }
+
         if (!seg[0]) initHero();
         counts();
 
@@ -1991,6 +2017,18 @@
     document.addEventListener('click', e => {
         const t = e.target, c = s => t.closest(s);
         let el;
+
+        if (el = c('[data-preview-close]') || e.target.id === 'imgPreview') {
+            closeImgPreview();
+            return;
+        }
+        if (el = c('[data-zoom]')) {
+            if (c('[data-proof-del]')) { /* nút X xóa minh chứng, không mở preview */ }
+            else {
+                const img = el.querySelector('img');
+                if (img && img.src) { openImgPreview(img.src, img.alt); return; }
+            }
+        }
 
         // Clerk cập nhật tồn kho
         if (el = c('[data-save-stock]')) {
@@ -2206,6 +2244,7 @@
             const id = el.dataset.proofDel;
             const cur = findOrder(id);
             const ticket = ++proofTicket;
+            const scrollY = window.scrollY;
             proofDraft = null;
             (async () => {
                 try {
@@ -2223,7 +2262,9 @@
                         }
                         toast('Đã xóa minh chứng');
                     }
-                    if (ticket === proofTicket) route();
+
+                    if (ticket === proofTicket) route({ keepScroll: true, scrollY });
+
                 } catch (err) {
                     toast(err.message || 'Không xóa được minh chứng');
                 }

@@ -3476,3 +3476,39 @@ body.role-staff .acts {
 .proof-x .i { width: 14px; height: 14px; }
 .proof-up { width: 100%; margin-top: 12px; cursor: pointer; }
 .proof-up input { display: none; }
+
+.qr-slot[data-zoom],
+.proof-frame[data-zoom] { cursor: zoom-in; }
+.img-preview {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    background: rgba(0, 0, 0, .72);
+    align-items: center;
+    justify-content: center;
+    padding: 48px 16px 16px;
+}
+.img-preview.on { display: flex; }
+.img-preview img {
+    max-width: min(920px, 100%);
+    max-height: calc(100vh - 80px);
+    object-fit: contain;
+    background: #fff;
+    border-radius: 12px;
+}
+.img-preview-x {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    width: 40px;
+    height: 40px;
+    border: 0;
+    border-radius: 50%;
+    background: #fff;
+    color: #25322a;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    z-index: 2;
+}
