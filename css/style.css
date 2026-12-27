@@ -3336,6 +3336,39 @@ body.role-staff .acts {
     flex-wrap: wrap;
     align-items: flex-end;
 }
+
+.track-find .f {
+    flex: 1 1 180px;
+    min-width: 0;
+    margin: 0;
+}
+.track-find .f:first-child {
+    flex: 2 1 240px;
+}
+.track-find label {
+    display: block;
+    font-size: 13px;
+    margin-bottom: 5px;
+}
+.track-find input,
+.track-find select {
+    width: 100%;
+    min-height: 44px;
+    box-sizing: border-box;
+    font: inherit;
+    font-size: 15px;
+    color: var(--ink);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    padding: 10px 12px;
+}
+.track-find input:focus,
+.track-find select:focus {
+    outline: 2px solid var(--green-d);
+    outline-offset: 0;
+}
+
 .ord-track {
     padding: 14px 0;
     border-bottom: 1px solid var(--line);

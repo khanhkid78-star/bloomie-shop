@@ -183,11 +183,7 @@
             <h2>Chuyển khoản</h2>
             <p class="hint" style="margin-top:0">Quét mã QR. Nội dung chuyển khoản ghi mã đơn <b>${esc(o.id)}</b>.</p>
                         <div class="qr-slot" style="position:relative;width:100%;height:220px;max-height:220px;overflow:hidden">
-                <img src="images/payment-qr.png" alt="Mã QR thanh toán" style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain;object-position:center" onerror="this.hidden=true;this.nextElementSibling.hidden=false">
-                <div class="qr-fallback" hidden>
-                    <span>Chỗ đặt ảnh QR</span>
-                    <small>Thay bằng file images/payment-qr.png</small>
-                </div>
+                <img src="images/payment-qr.png" alt="Mã QR thanh toán" style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain;object-position:center">
             </div>
             <h2 style="margin-top:16px">Minh chứng thanh toán</h2>
             ${src
@@ -1181,8 +1177,25 @@
         }
 
         const mine = myOrders;
-        const lookup = (q.id || '').trim().toUpperCase();
-        const filtered = lookup ? mine.filter(o => o.id.toUpperCase().includes(lookup)) : mine;
+        const keyword = (q.id || '').trim().toLowerCase();
+        const sort = q.sort || '';
+        const range = q.range || '';
+        const days = Number(range) || 0;
+        const now = Date.now();
+
+        let filtered = mine.filter(o => {
+            if (days > 0 && (now - (o.created || 0)) > days * 86400000) return false;
+            if (!keyword) return true;
+            const total = o.totals && o.totals.total != null ? String(o.totals.total) : '';
+            const digits = keyword.replace(/[^\d]/g, '');
+            const blob = [o.id, o.name, ...(o.items || []).map(i => i.name)].join(' ').toLowerCase();
+            if (blob.includes(keyword)) return true;
+            return !!(digits && total.includes(digits));
+        });
+        if (sort === 'price-asc') filtered = filtered.slice().sort((a, b) => (a.totals?.total || 0) - (b.totals?.total || 0));
+        else if (sort === 'price-desc') filtered = filtered.slice().sort((a, b) => (b.totals?.total || 0) - (a.totals?.total || 0));
+
+        const hasFilter = !!(keyword || sort || days);
 
         return page(`
             ${crumb([['Trang chủ', '#/'], ['Theo dõi đơn hàng']])}
@@ -1190,12 +1203,29 @@
             <p class="lead">Xem đơn đã đặt, lịch sử và tình trạng xử lý.</p>
             <div class="box">
                 <form class="track-find" data-form="track-find" novalidate>
-                    <div class="f" style="margin:0;flex:1">
-                        <label for="oid">Mã đơn hàng</label>
-                        <input id="oid" name="oid" type="text" placeholder="Ví dụ: BL123456" value="${esc(q.id || '')}">
+                    <div class="f" style="margin:0;flex:1;min-width:200px">
+                        <label for="oid">Tìm đơn</label>
+                        <input id="oid" name="oid" type="search" placeholder="Mã đơn, tên hoặc số tiền" value="${esc(q.id || '')}">
+                    </div>
+                    <div class="f" style="margin:0;min-width:150px">
+                        <label for="sortPrice">Giá</label>
+                        <select id="sortPrice" name="sort">
+                            <option value="" ${sort === '' ? 'selected' : ''}>Mặc định</option>
+                            <option value="price-asc" ${sort === 'price-asc' ? 'selected' : ''}>Giá tăng dần</option>
+                            <option value="price-desc" ${sort === 'price-desc' ? 'selected' : ''}>Giá giảm dần</option>
+                        </select>
+                    </div>
+                    <div class="f" style="margin:0;min-width:160px">
+                        <label for="dateRange">Thời gian đặt</label>
+                        <select id="dateRange" name="range">
+                            <option value="" ${days === 0 ? 'selected' : ''}>Tất cả</option>
+                            <option value="7" ${range === '7' ? 'selected' : ''}>7 ngày</option>
+                            <option value="30" ${range === '30' ? 'selected' : ''}>30 ngày</option>
+                            <option value="90" ${range === '90' ? 'selected' : ''}>90 ngày</option>
+                        </select>
                     </div>
                     <button class="btn" type="submit">Tìm đơn</button>
-                    ${lookup ? `<a class="btn o" href="#/theo-doi-don">Xóa lọc</a>` : ''}
+                    ${hasFilter ? `<a class="btn o" href="#/theo-doi-don">Xóa lọc</a>` : ''}
                 </form>
             </div>
             <div class="box">
@@ -1221,8 +1251,8 @@
                             </div>
                         </div>`;
                     }).join('')
-                    : `<p class="hint">${lookup ? 'Không tìm thấy đơn hàng khớp mã đã nhập.' : 'Bạn chưa có đơn hàng nào.'}</p>
-                       ${lookup ? '' : '<a class="cta" href="#/san-pham">Chọn hoa ngay</a>'}`
+                    : `<p class="hint">${keyword ? 'Không tìm thấy đơn hàng khớp từ khóa đã nhập.' : 'Bạn chưa có đơn hàng nào.'}</p>
+                        ${keyword ? '' : '<a class="cta" href="#/san-pham">Chọn hoa ngay</a>'}`
                 }
             </div>`);
     }
@@ -2290,8 +2320,16 @@
                 break;
             }
             case 'track-find': {
-                const id = (form.elements.oid.value || '').trim();
-                location.hash = '#/theo-doi-don' + (id ? '?id=' + encodeURIComponent(id) : '');
+                const f = form.elements;
+                const id = (f.oid.value || '').trim();
+                const sort = f.sort ? f.sort.value : '';
+                const range = f.range ? f.range.value : '';
+                const u = new URLSearchParams();
+                if (id) u.set('id', id);
+                if (sort) u.set('sort', sort);
+                if (range) u.set('range', range);
+                const qs = u.toString();
+                location.hash = '#/theo-doi-don' + (qs ? '?' + qs : '');
                 break;
             }
             case 'admin-prod': {
