@@ -3512,3 +3512,40 @@ body.role-staff .acts {
     cursor: pointer;
     z-index: 2;
 }
+
+.acc-form {
+    max-width: 640px;
+    margin: 0 auto;
+}
+
+.rate-pick {
+    display: inline-flex;
+    flex-direction: row-reverse;
+    gap: 1px;
+}
+.rate-pick button {
+    border: 0;
+    background: transparent;
+    padding: 0 1px;
+    font-size: 16px;
+    line-height: 1;
+    color: var(--star-off);
+    cursor: pointer;
+}
+.rate-pick button.on {
+    color: var(--star);
+}
+.rate-pick:hover button {
+    color: var(--star-off);
+}
+.rate-pick button:hover,
+.rate-pick button:hover ~ button {
+    color: var(--star);
+}
+
+.rate-pick button.pop {
+    animation: ratePop .28s ease;
+}
+@keyframes ratePop {
+    50% { transform: scale(1.35); }
+}

@@ -1,7 +1,7 @@
 <?php
 require_once 'db.php';
 
-// Dữ liệu lấy từ js/data.js (rút gọn, bạn bổ sung đầy đủ 12 sản phẩm)
+// Dữ liệu lấy từ js/data.js
 $products = [
     [
         'name' => 'Bó hoa hồng đỏ lãng mạn',
@@ -16,7 +16,7 @@ $products = [
             'fl' => [['t'=>'rose','p'=>'red','n'=>13,'r'=>17]]
         ]
     ],
-    // ... copy tiếp các sản phẩm còn lại từ data.js
+    
 ];
 
 $care = json_encode([

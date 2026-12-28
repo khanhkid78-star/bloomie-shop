@@ -45,7 +45,21 @@ if ($action === 'login' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $stmt->execute([$email]);
     $user = $stmt->fetch();
 
-    if (!$user || !password_verify($password, $user['password'])) {
+    $ok = false;
+    if ($user) {
+        $stored = (string)$user['password'];
+        if (password_get_info($stored)['algo']) {
+            $ok = password_verify($password, $stored);
+        } else {
+            $ok = hash_equals($stored, $password);
+            if ($ok) {
+                $rehash = password_hash($password, PASSWORD_DEFAULT);
+                $fix = $conn->prepare("UPDATE users SET password = ? WHERE user_id = ?");
+                $fix->execute([$rehash, $user['user_id']]);
+            }
+        }
+    }
+    if (!$ok) {
         jsonResponse(['status' => 'error', 'message' => 'Email hoặc mật khẩu không đúng'], 401);
     }
 

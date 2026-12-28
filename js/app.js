@@ -806,7 +806,7 @@
                 <div class="big">${prodVisual(p)}${favBtn(p.id)}</div>
                 <div class="dinfo">
                     <h1>${esc(p.name)}</h1>
-                    <div class="rt">${stars(p.rate)}<span>${(p.rate || 5).toFixed(1)} / 5 · Tồn kho: <b>${Number(p.stock ?? 0)}</b></span></div>
+                    <div class="rt" id="rateBox">${S.user ? `<span class="rate-pick" role="group" aria-label="Đánh giá">${[5,4,3,2,1].map(n => `<button type="button" data-rate="${n}" class="${n <= Math.round(p.rate || 5) ? 'on' : ''}" aria-label="${n} sao">★</button>`).join('')}</span>` : stars(p.rate)}<span id="rateTxt">${(p.rate || 5).toFixed(1)} / 5${p.rate_count ? ` · ${p.rate_count} đánh giá` : ''} · Tồn kho: <b>${Number(p.stock ?? 0)}</b></span></div>
                     <div class="pr" style="margin-top:10px">
                         <b id="dpr">${money(p.price)}</b>
                         ${p.old > p.price ? `<s id="dold">${money(p.old)}</s><span class="off">-${pct(p)}%</span>` : '<s id="dold"></s>'}
@@ -1125,9 +1125,7 @@
         const roleLabel = role === 'admin' ? 'Quản trị viên' : role === 'clerk' ? 'Nhân viên' : 'Khách hàng';
         return page(`
             ${crumb([['Trang chủ', '#/'], ['Tài khoản']])}
-            <h1 class="page-t">Xin chào, ${esc(u.name)}</h1>
-            <div class="acc">
-                <form class="box" data-form="profile" novalidate>
+                <form class="box acc-form" data-form="profile" novalidate>
                     <h2>Thông tin cá nhân</h2>
                     ${fld('pname', 'Họ và tên', { req: 1, val: u.name })}
                     ${fld('pemail', 'Email đăng nhập', { req: 1, type: 'email', val: u.email })}
@@ -1148,13 +1146,7 @@
                         <button class="btn o" type="button" data-logout>Đăng xuất</button>
                     </div>
                     <button class="btn btn-danger" type="button" data-del-account style="width:100%;margin-top:14px">Xóa tài khoản</button>
-                </form>
-                <div class="box">
-                    <h2>Theo dõi đơn hàng</h2>
-                    <p class="hint" style="margin-top:0">Xem lịch sử và tình trạng đơn đã đặt.</p>
-                    <a class="cta" href="#/theo-doi-don">Mở theo dõi đơn hàng${ic('arrow')}</a>
-                </div>
-            </div>`);
+                </form>`);
     }
 
     function vTrackOrders(q = {}) {
@@ -2017,6 +2009,40 @@
     document.addEventListener('click', e => {
         const t = e.target, c = s => t.closest(s);
         let el;
+
+        if (el = c('[data-rate]')) {
+            if (!S.user) { openAuth('login'); return; }
+            const starsN = Number(el.dataset.rate);
+            const p = byId(D.id);
+            if (!p || starsN < 1) return;
+            el.classList.remove('pop');
+            void el.offsetWidth;
+            el.classList.add('pop');
+            (async () => {
+                try {
+                    const res = await API.post('api_products.php?action=rate', {
+                        product_id: p.id,
+                        user_id: S.user.id,
+                        stars: starsN
+                    });
+                    if (!res || res.status !== 'success') {
+                        toast((res && res.message) || 'Không lưu được đánh giá');
+                        return;
+                    }
+                    p.rate = res.rate;
+                    p.rate_count = res.rate_count;
+                    const box = $('#rateBox');
+                    if (box) {
+                        box.querySelectorAll('[data-rate]').forEach(b => b.classList.toggle('on', Number(b.dataset.rate) <= Math.round(Number(res.rate) || 0)));
+                        const txt = $('#rateTxt');
+                        if (txt) txt.innerHTML = `${Number(res.rate).toFixed(1)} / 5 · ${res.rate_count} đánh giá · Tồn kho: <b>${Number(p.stock ?? 0)}</b>`;
+                    }
+                } catch (err) {
+                    toast('Không lưu được đánh giá');
+                }
+            })();
+            return;
+        }
 
         if (el = c('[data-preview-close]') || e.target.id === 'imgPreview') {
             closeImgPreview();

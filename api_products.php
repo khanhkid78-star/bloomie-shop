@@ -67,6 +67,7 @@ function mapProduct(array $r): array {
         'price'         => (float)$r['price'],
         'old'           => isset($r['old_price']) && $r['old_price'] !== null && $r['old_price'] !== '' ? (float)$r['old_price'] : null,
         'rate'          => isset($r['rating']) && $r['rating'] !== null ? (float)$r['rating'] : 5,
+        'rate_count'    => isset($r['rating_count']) ? (int)$r['rating_count'] : 0,
         'stock'         => (int)($r['stock'] ?? 0),
         'tags'          => $tags,
         'category_slug' => $tags[0] ?? null,
@@ -103,6 +104,7 @@ $listSql = "
         ".$col('old_price', 'p.old_price')." AS old_price,
         ".$col('stock', 'p.stock')." AS stock,
         ".$col('rating', 'p.rating')." AS rating,
+        ".$col('rating_count', 'p.rating_count')." AS rating_count,
         ".$col('image_url', 'p.image_url')." AS image_url,
         ".$col('alt_text', 'p.alt_text')." AS alt_text,
         ".$col('description', 'p.description')." AS description,
@@ -180,6 +182,49 @@ try {
         case 'slots':
             $stmt = $conn->query("SELECT slot_label FROM delivery_slots WHERE is_active = 1 ORDER BY sort_order");
             jsonResponse(['status' => 'success', 'data' => array_column($stmt->fetchAll(), 'slot_label')]);
+            break;
+
+        case 'rate':
+            $body = getJsonBody();
+            $pid = (int)($body['product_id'] ?? 0);
+            $uid = (int)($body['user_id'] ?? 0);
+            $stars = (int)($body['stars'] ?? 0);
+            if ($pid < 1 || $uid < 1 || $stars < 1 || $stars > 5) {
+                jsonResponse(['status' => 'error', 'message' => 'Đánh giá không hợp lệ'], 400);
+            }
+            if (!isset($prodCols['rating_count'])) {
+                jsonResponse(['status' => 'error', 'message' => 'Chưa có cột rating_count'], 500);
+            }
+            $conn->beginTransaction();
+            $p = $conn->prepare("SELECT rating, rating_count FROM products WHERE product_id = ? FOR UPDATE");
+            $p->execute([$pid]);
+            $row = $p->fetch();
+            if (!$row) {
+                $conn->rollBack();
+                jsonResponse(['status' => 'error', 'message' => 'Không tìm thấy sản phẩm'], 404);
+            }
+            $old = $conn->prepare("SELECT stars FROM product_ratings WHERE product_id = ? AND user_id = ?");
+            $old->execute([$pid, $uid]);
+            $prev = $old->fetch();
+            $count = (int)$row['rating_count'];
+            $avg = (float)$row['rating'];
+            if ($prev) {
+                $sum = $avg * $count - (int)$prev['stars'] + $stars;
+                $avg = $count > 0 ? $sum / $count : $stars;
+                $conn->prepare("UPDATE product_ratings SET stars = ? WHERE product_id = ? AND user_id = ?")
+                    ->execute([$stars, $pid, $uid]);
+            } else {
+                $sum = $avg * $count + $stars;
+                $count += 1;
+                $avg = $sum / $count;
+                $conn->prepare("INSERT INTO product_ratings (product_id, user_id, stars) VALUES (?, ?, ?)")
+                    ->execute([$pid, $uid, $stars]);
+            }
+            $avg = round($avg, 1);
+            $conn->prepare("UPDATE products SET rating = ?, rating_count = ? WHERE product_id = ?")
+                ->execute([$avg, $count, $pid]);
+            $conn->commit();
+            jsonResponse(['status' => 'success', 'rate' => $avg, 'rate_count' => $count, 'mine' => $stars]);
             break;
 
         default:
