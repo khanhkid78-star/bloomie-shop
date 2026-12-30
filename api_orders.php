@@ -201,4 +201,17 @@ if ($action === 'update_status' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     jsonResponse(['status' => 'success']);
 }
 
+if ($action === 'confirm_payment' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $data = getJsonBody();
+    $orderId = (int)($data['order_id'] ?? 0);
+    if ($orderId < 1) jsonResponse(['status' => 'error', 'message' => 'Thiếu mã đơn'], 400);
+    try {
+        $conn->query("SELECT payment_confirmed FROM orders LIMIT 1");
+    } catch (Throwable $e) {
+        $conn->exec("ALTER TABLE orders ADD COLUMN payment_confirmed TINYINT(1) NOT NULL DEFAULT 0");
+    }
+    $conn->prepare("UPDATE orders SET payment_confirmed = 1 WHERE order_id = ?")->execute([$orderId]);
+    jsonResponse(['status' => 'success']);
+}
+
 jsonResponse(['status' => 'error', 'message' => 'Action không hợp lệ'], 400);

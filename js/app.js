@@ -233,6 +233,7 @@
             express: !!(Number(o.is_express) || o.express),
             pay: o.payment_method || o.pay || 'cod',
             proof: o.payment_proof || o.proof || '',
+            paid: (o.payment_method || o.pay || 'cod') !== 'bank' || Number(o.payment_confirmed) === 1 || o.paid === true,
             msg: o.message_card || o.msg || '',
             note: o.note || '',
             created,
@@ -434,8 +435,7 @@
                         <li><a class="n home" href="#/clerk/dashboard" data-nav="clerk-dashboard">${ic('home')}Tổng quan</a></li>
                         <li><a class="n" href="#/clerk/orders" data-nav="clerk-orders">Quản lý đơn hàng</a></li>
                         <li><a class="n" href="#/clerk/products" data-nav="clerk-products">Kho &amp; Sản phẩm</a></li>
-                        <li><a class="n" href="#/tai-khoan" data-nav="tai-khoan">Tài khoản</a></li>
-                        <li style="margin-left:auto"><button class="n" type="button" data-logout>Đăng xuất (${esc(S.user.name)})</button></li>
+                        
                     </ul>
                 </div>`;
         } else if (role === 'admin') {
@@ -450,7 +450,7 @@
                         <li><a class="n" href="#/admin/users" data-nav="admin-users">Người dùng</a></li>
                         <li><a class="n" href="#/admin/orders" data-nav="admin-orders">Đơn hàng</a></li>
                         <li><a class="n" href="#/tai-khoan" data-nav="tai-khoan">Tài khoản</a></li>
-                        <li style="margin-left:auto"><button class="n" type="button" data-logout>Đăng xuất (${esc(S.user.name)})</button></li>
+                        
                     </ul>
                 </div>`;
         } else {
@@ -1058,7 +1058,7 @@
     const STATUS_STEP = { Pending: 0, Processing: 1, Shipping: 2, Completed: 3 };
     const STEPS = ['Chờ xử lý', 'Đang cắm hoa', 'Đang giao', 'Hoàn tất'];
     const PAYS = { cod: 'Thanh toán khi nhận hoa', bank: 'Chuyển khoản ngân hàng', wallet: 'Ví điện tử' };
-    const payStatusOf = o => (o.pay !== 'bank' || o.proof)
+    const payStatusOf = o => (o.paid)
         ? ['Đã xác nhận', 'ok2']
         : ['Chưa xác nhận', 'no'];
 
@@ -1506,19 +1506,23 @@
                         const curSt = o.cancelled ? 'Cancelled' : (o.status || 'Pending');
                         const [stTxt, stCls] = statusOf(o);
                         return `
-                        <tr>
+                        <tr ${o.pay === 'bank' ? `data-clerk-order="${esc(o.id)}" style="cursor:pointer"` : ''}>
                             <td><b>${esc(o.id)}</b><br><small class="hint">${dt(o.created)}</small></td>
                             <td>
                                 <b>${esc(o.name)}</b> - ${esc(o.phone)}<br>
                                 <small>${esc(o.address)}</small><br>
-                                <small class="ok">Giao: ${fdate(o.date)} (${o.express ? 'Nhanh 2-4h' : o.slot})</small>
+                                <small class="ok">Giao: ${fdate(o.date)} (${o.express ? 'Nhanh 2-4h' : o.slot})</small><br>
+                                <small>${esc(PAYS[o.pay] || o.pay || '')}</small>
                                 ${o.msg ? `<div class="ord-detail-box"><b>Thiệp:</b> ${esc(o.msg)}</div>` : ''}
                             </td>
                             <td>
                                 ${o.items.map(i => `<div>• <b>${esc(i.name)}</b> (Cỡ ${SIZES[i.size]?.n || i.size}) × <b>${i.q}</b></div>`).join('')}
                             </td>
                             <td><b style="color:var(--price)">${money(o.totals.total)}</b></td>
-                            <td><span class="st ${stCls}">${stTxt}</span></td>
+                            <td>
+                                <span class="st ${stCls}">${stTxt}</span>
+                                ${o.pay === 'bank' && !o.paid ? '<br><span class="st no" style="margin-top:6px">Chưa xác nhận TT</span>' : ''}
+                            </td>
                             <td>
                                 <select data-order-status="${esc(o.id)}">
                                     <option value="Pending" ${curSt === 'Pending' ? 'selected' : ''}>Chờ xử lý</option>
@@ -1777,6 +1781,40 @@
                     }).join('') : '<tr><td colspan="6" style="text-align:center;padding:24px">Chưa có đơn hàng nào.</td></tr>'}
                 </table>
             </div>`);
+    }
+
+    function openClerkPay(o) {
+        let box = document.getElementById('clerkPay');
+        if (!box) {
+            box = document.createElement('div');
+            box.id = 'clerkPay';
+            box.className = 'img-preview';
+            document.body.appendChild(box);
+        }
+        const src = o.proof || '';
+        box.innerHTML = `
+            <div class="box paybox" style="width:min(420px,100%);max-height:calc(100vh - 48px);overflow:auto">
+                <h2>Chuyển khoản</h2>
+                <p class="hint" style="margin-top:0">Mã đơn <b>${esc(o.id)}</b>. ${o.pay === 'bank' ? 'Khách chuyển khoản.' : 'Không phải chuyển khoản.'}</p>
+                <div class="qr-slot" data-zoom style="position:relative;width:100%;height:220px;max-height:220px;overflow:hidden">
+                    <img src="images/payment-qr.png" alt="Mã QR thanh toán" style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain;object-position:center">
+                </div>
+                <h2 style="margin-top:16px">Minh chứng thanh toán</h2>
+                ${src
+                    ? `<div class="proof-frame" data-zoom style="position:relative;width:100%;height:220px;max-height:220px;overflow:hidden"><img src="${esc(src)}" alt="Ảnh minh chứng chuyển khoản" style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain;object-position:center"></div>`
+                    : `<p class="hint">Chưa có ảnh minh chứng.</p>`}
+                <div style="display:flex;justify-content:flex-end;margin-top:12px">
+                    ${o.paid
+                        ? `<span class="st ok2">Đã xác nhận</span>`
+                        : `<button type="button" class="btn" data-clerk-paid="${esc(o.id)}">Xác nhận thanh toán</button>`}
+                </div>
+            </div>`;
+        box.classList.add('on');
+    }
+
+    function closeClerkPay() {
+        const box = document.getElementById('clerkPay');
+        if (box) box.classList.remove('on');
     }
 
     function openImgPreview(src, alt) {
@@ -2058,6 +2096,30 @@
     document.addEventListener('click', e => {
         const t = e.target, c = s => t.closest(s);
         let el;
+
+        if (e.target.id === 'clerkPay') { closeClerkPay(); return; }
+        if (el = c('[data-clerk-paid]')) {
+            const id = el.dataset.clerkPaid;
+            const cur = (staffOrders || []).find(o => String(o.id) === String(id));
+            if (!cur || !cur.order_id) { toast('Không tìm thấy đơn'); return; }
+            API.post('api_orders.php?action=confirm_payment', { order_id: cur.order_id })
+                .then(res => {
+                    if (!res || res.status !== 'success') { toast((res && res.message) || 'Không xác nhận được'); return; }
+                    cur.paid = true;
+                    closeClerkPay();
+                    toast('Đã xác nhận thanh toán');
+                    route();
+                })
+                .catch(() => toast('Không kết nối được server'));
+            return;
+        }
+        if (el = c('[data-clerk-order]')) {
+            const tag = e.target.tagName;
+            if (tag === 'SELECT' || tag === 'OPTION' || e.target.closest('select')) return;
+            const cur = (staffOrders || []).find(o => String(o.id) === String(el.dataset.clerkOrder));
+            if (cur) openClerkPay(cur);
+            return;
+        }
 
         if (el = c('[data-rate]')) {
             if (!S.user) { openAuth('login'); return; }
