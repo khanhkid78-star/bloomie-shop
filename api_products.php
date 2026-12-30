@@ -227,6 +227,15 @@ try {
             jsonResponse(['status' => 'success', 'rate' => $avg, 'rate_count' => $count, 'mine' => $stars]);
             break;
 
+        case 'update_stock':
+            $body = getJsonBody();
+            $id = (int)($body['product_id'] ?? 0);
+            $stock = (int)($body['stock'] ?? -1);
+            if ($id < 1 || $stock < 0) jsonResponse(['status' => 'error', 'message' => 'Tồn kho không hợp lệ'], 400);
+            $conn->prepare("UPDATE products SET stock = ? WHERE product_id = ?")->execute([$stock, $id]);
+            jsonResponse(['status' => 'success']);
+            break;
+
         default:
             jsonResponse(['status' => 'error', 'message' => 'Action không hợp lệ'], 400);
     }

@@ -144,6 +144,18 @@
 
     let myOrders = null;
 
+    let staffOrders = null;
+    let staffUsers = null;
+
+    async function refreshStaffOrders() {
+        const res = await API.get('api_orders.php?action=all');
+        staffOrders = (res.data || []).map(normalizeDbOrder);
+    }
+    async function refreshStaffUsers() {
+        const res = await API.get('api_admin.php?action=users');
+        staffUsers = Array.isArray(res.data) ? res.data : [];
+    }
+
     let proofDraft = null;
     let proofTicket = 0;
 
@@ -357,10 +369,16 @@
         $('#favN').textContent = S.favs.length;
         const role = S.user ? (S.user.role || 'customer') : 'guest';
         const accHref = role === 'clerk' ? '#/clerk/dashboard' : role === 'admin' ? '#/admin/dashboard' : '#/tai-khoan';
-        $('#btnAcc').setAttribute('href', accHref);
-        $('#accTxt').innerHTML = S.user
-            ? 'Xin chào<br>' + esc(S.user.name.split(' ').pop())
-            : 'Đăng nhập<br>Đăng ký';
+        const accIcon = $('#btnAcc').querySelector('use');
+        if (S.user) {
+            $('#btnAcc').setAttribute('href', '#');
+            if (accIcon) accIcon.setAttribute('href', '#i-out');
+            $('#accTxt').textContent = 'Đăng xuất';
+        } else {
+            $('#btnAcc').setAttribute('href', accHref);
+            if (accIcon) accIcon.setAttribute('href', '#i-user');
+            $('#accTxt').innerHTML = 'Đăng nhập<br>Đăng ký';
+        }
     }
 
     function addToCart(id, size, qty) {
@@ -1040,6 +1058,9 @@
     const STATUS_STEP = { Pending: 0, Processing: 1, Shipping: 2, Completed: 3 };
     const STEPS = ['Chờ xử lý', 'Đang cắm hoa', 'Đang giao', 'Hoàn tất'];
     const PAYS = { cod: 'Thanh toán khi nhận hoa', bank: 'Chuyển khoản ngân hàng', wallet: 'Ví điện tử' };
+    const payStatusOf = o => (o.pay !== 'bank' || o.proof)
+        ? ['Đã xác nhận', 'ok2']
+        : ['Chưa xác nhận', 'no'];
 
     const statusOf = o => {
         if (o.cancelled || o.status === 'Cancelled') return ['Đã hủy', 'no'];
@@ -1083,6 +1104,7 @@
                             <dt>Địa chỉ</dt><dd>${esc(o.address)}</dd>
                             <dt>Thời gian</dt><dd>${fdate(o.date)}, ${o.express ? 'giao nhanh 2 - 4 giờ' : o.slot}</dd>
                             <dt>Thanh toán</dt><dd>${PAYS[o.pay]}</dd>
+                            <dt>Xác nhận TT</dt><dd><span class="st ${payStatusOf(o)[1]}">${payStatusOf(o)[0]}</span></dd>
                             ${o.msg ? `<dt>Lời nhắn</dt><dd>${esc(o.msg)}</dd>` : ''}
                             ${o.note ? `<dt>Ghi chú</dt><dd>${esc(o.note)}</dd>` : ''}
                             <dt>Đặt lúc</dt><dd>${dt(o.created)}</dd>
@@ -1225,6 +1247,7 @@
                 ${filtered.length
                     ? filtered.map(o => {
                         const [st, cls] = statusOf(o);
+                        const [paySt, payCls] = payStatusOf(o);
                         const curStep = STATUS_STEP[o.status] ?? 0;
                         return `
                         <div class="ord-track">
@@ -1233,14 +1256,16 @@
                                     <a href="#/don-hang/${o.id}"><b>${o.id}</b></a>
                                     <small>${dt(o.created)} · ${o.items.reduce((a, i) => a + i.q, 0)} sản phẩm · ${money(o.totals.total)}</small>
                                 </div>
-                                <span class="st ${cls}">${st}</span>
+
+                                <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                                    <span class="st ${payCls}">${paySt}</span>
+                                    <span class="st ${cls}">${st}</span>
+                                </span>
                             </div>
                             ${o.cancelled || o.status === 'Cancelled'
                                 ? `<p class="hint" style="margin:8px 0 0">Đơn hàng này đã được hủy.</p>`
                                 : `<ol class="tl compact">${STEPS.map((s, i) => `<li class="${i <= curStep ? 'on' : ''}">${s}</li>`).join('')}</ol>`}
-                            <div class="ord-track-a">
-                                <a class="btn btn-sm" href="#/don-hang/${o.id}">Xem chi tiết</a>
-                            </div>
+                            
                         </div>`;
                     }).join('')
                     : `<p class="hint">${keyword ? 'Không tìm thấy đơn hàng khớp từ khóa đã nhập.' : 'Bạn chưa có đơn hàng nào.'}</p>
@@ -1403,7 +1428,7 @@
        GIAO DIỆN 2: CLERK (NHÂN VIÊN VẬN HÀNH)
        ========================================================================== */
     function vClerkDashboard() {
-        const allOrders = orders();
+        const allOrders = staffOrders || [];
         const todayStr = new Date().toLocaleDateString('sv-SE');
         const pending = allOrders.filter(o => !o.cancelled && (o.status === 'Pending' || o.status === 'Processing'));
         const todayOrders = allOrders.filter(o => new Date(o.created).toLocaleDateString('sv-SE') === todayStr);
@@ -1448,7 +1473,7 @@
 
     function vClerkOrders(q = {}) {
         const filterSt = q.status || '';
-        const list = orders().filter(o => {
+        const list = (staffOrders || []).filter(o => {
             const st = o.cancelled ? 'Cancelled' : (o.status || 'Pending');
             return !filterSt || st === filterSt;
         });
@@ -1553,7 +1578,7 @@
        GIAO DIỆN 3: ADMIN (QUẢN TRỊ VIÊN TOÀN QUYỀN)
        ========================================================================== */
     function vAdminDashboard() {
-        const allOrders = orders();
+        const allOrders = staffOrders || [];
         const validOrders = allOrders.filter(o => !o.cancelled && o.status !== 'Cancelled');
         const revenue = validOrders.reduce((s, o) => s + Number(o.totals.total || 0), 0);
         const db = users();
@@ -1577,7 +1602,7 @@
                 <div class="kpi-card"><span>Tổng doanh thu (SUM total_amount)</span><b>${money(revenue)}</b></div>
                 <div class="kpi-card"><span>Tổng đơn hàng</span><b>${allOrders.length}</b></div>
                 <div class="kpi-card"><span>Tổng sản phẩm</span><b>${getProducts().length}</b></div>
-                <div class="kpi-card"><span>Tổng tài khoản (Users)</span><b>${Object.keys(db).length}</b></div>
+                <div class="kpi-card"><span>Tổng tài khoản (Users)</span><b>${(staffUsers || []).length}</b></div>
             </div>
 
             <div class="box">
@@ -1691,7 +1716,7 @@
     }
 
     function vAdminUsers() {
-        const db = users();
+        const db = staffUsers || [];
         return page(`
             <div style="margin:16px 0">
                 <span class="role-pill">Quản trị viên</span>
@@ -1700,29 +1725,28 @@
             <div class="tbl-wrap">
                 <table class="tbl">
                     <tr><th>Họ tên</th><th>Email</th><th>SĐT</th><th>Vai trò (Role)</th><th>Thao tác</th></tr>
-                    ${Object.entries(db).map(([email, u]) => `
+                    ${db.map(u => `
                         <tr>
-                            <td><b>${esc(u.name)}</b></td>
-                            <td>${esc(email)}</td>
+                            <td><b>${esc(u.full_name || u.name || '')}</b></td>
+                            <td>${esc(u.email)}</td>
                             <td>${esc(u.phone || '—')}</td>
                             <td>
-                                <select data-user-role="${esc(email)}">
+                                <select data-user-role="${esc(u.email)}">
                                     <option value="customer" ${(u.role || 'customer') === 'customer' ? 'selected' : ''}>Customer (Khách hàng)</option>
                                     <option value="clerk" ${u.role === 'clerk' ? 'selected' : ''}>Clerk (Nhân viên)</option>
                                     <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Admin (Quản trị viên)</option>
                                 </select>
                             </td>
                             <td style="white-space:nowrap">
-                                <button class="btn btn-sm" data-save-role="${esc(email)}">Lưu quyền</button>
-                                ${email !== S.user.email ? `<button class="btn btn-sm btn-danger" data-del-user="${esc(email)}">Xóa</button>` : ''}
+                                <button class="btn btn-sm" data-save-role="${esc(u.email)}">Lưu quyền</button>
                             </td>
-                        </tr>`).join('')}
+                        </tr>`).join('') || '<tr><td colspan="5" style="text-align:center;padding:24px">Chưa có tài khoản.</td></tr>'}
                 </table>
             </div>`);
     }
 
     function vAdminOrders() {
-        const list = orders();
+        const list = staffOrders || [];
         return page(`
             <div style="margin:16px 0">
                 <span class="role-pill">Quản trị viên</span>
@@ -1906,6 +1930,18 @@
                 route();
             });
         }
+
+        if ((seg[0] === 'clerk' || seg[0] === 'admin') && S.user && !route._loadingStaff &&
+            (staffOrders === null || (seg[0] === 'admin' && staffUsers === null))) {
+            route._loadingStaff = true;
+            const jobs = [];
+            if (staffOrders === null) jobs.push(refreshStaffOrders().catch(() => { staffOrders = []; }));
+            if (seg[0] === 'admin' && staffUsers === null) jobs.push(refreshStaffUsers().catch(() => { staffUsers = []; }));
+            Promise.all(jobs).finally(() => {
+                route._loadingStaff = false;
+                route();
+            });
+        }
     }
 
     window.addEventListener('hashchange', route);
@@ -1926,8 +1962,16 @@
         openDrawer();
     };
     $('#btnAcc').addEventListener('click', e => {
-        if (S.user) return;
-        e.preventDefault();
+    e.preventDefault();
+        if (S.user) {
+            S.user = null;
+            myOrders = null;
+            save();
+            counts();
+            toast('Đã đăng xuất');
+            location.hash = '#/';
+            return;
+        }
         openAuth('login');
     });
 
@@ -1991,12 +2035,17 @@
         // Clerk & Admin đổi trạng thái đơn hàng
         if (e.target.matches('[data-order-status]')) {
             const id = e.target.dataset.orderStatus;
-            const list = orders().map(o => o.id === id
-                ? { ...o, status: e.target.value, cancelled: e.target.value === 'Cancelled' }
-                : o);
-            LS.set('bl_orders', list);
-            toast('Đã cập nhật trạng thái đơn ' + id);
-            route();
+            const cur = (staffOrders || []).find(o => String(o.id) === String(id));
+            const status = e.target.value;
+            if (!cur || !cur.order_id) { toast('Không tìm thấy đơn trên database'); return; }
+            API.post('api_orders.php?action=update_status', { order_id: cur.order_id, status })
+                .then(res => {
+                    if (!res || res.status !== 'success') { toast((res && res.message) || 'Không cập nhật được'); return; }
+                    staffOrders = null;
+                    toast('Đã cập nhật trạng thái đơn ' + id);
+                    route();
+                })
+                .catch(() => toast('Không kết nối được server'));
         }
     });
 
@@ -2065,10 +2114,15 @@
                 toast('Số lượng tồn kho không hợp lệ');
                 return;
             }
-            const list = getProducts().map(p => p.id == id ? { ...p, stock: val } : p);
-            setProducts(list);
-            toast('Đã cập nhật tồn kho');
-            route();
+            API.post('api_products.php?action=update_stock', { product_id: Number(id), stock: val })
+                .then(async res => {
+                    if (!res || res.status !== 'success') { toast((res && res.message) || 'Không lưu được kho'); return; }
+                    PRODUCTS_CACHE = null;
+                    await loadProducts();
+                    toast('Đã cập nhật tồn kho');
+                    route();
+                })
+                .catch(() => toast('Không kết nối được server'));
             return;
         }
 
@@ -2076,17 +2130,22 @@
         if (el = c('[data-save-role]')) {
             const email = el.dataset.saveRole;
             const sel = $(`[data-user-role="${email}"]`);
-            const db = users();
-            if (db[email] && sel) {
-                db[email].role = sel.value;
-                LS.set('bl_users', db);
-                if (S.user && S.user.email === email) {
-                    S.user.role = sel.value;
-                    save();
-                }
-                toast('Đã cập nhật vai trò người dùng');
-                route();
-            }
+            if (!email || !sel) return;
+            API.post('api_admin.php?action=set_role', { email, role: sel.value })
+                .then(res => {
+                    if (!res || res.status !== 'success') {
+                        toast((res && res.message) || 'Không lưu được quyền');
+                        return;
+                    }
+                    staffUsers = null;
+                    if (S.user && S.user.email === email) {
+                        S.user.role = sel.value;
+                        save();
+                    }
+                    toast('Đã cập nhật vai trò');
+                    route();
+                })
+                .catch(() => toast('Không kết nối được server'));
             return;
         }
 

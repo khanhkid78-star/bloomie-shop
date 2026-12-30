@@ -160,4 +160,45 @@ if ($action === 'delete_proof' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     jsonResponse(['status' => 'success', 'message' => 'Đã xóa minh chứng']);
 }
 
+if ($action === 'all') {
+    $orders = $conn->query("SELECT * FROM orders ORDER BY created_at DESC")->fetchAll();
+    if ($orders) {
+        $ids = array_column($orders, 'order_id');
+        $in  = implode(',', array_fill(0, count($ids), '?'));
+        $it  = $conn->prepare("SELECT order_id, product_id, product_name, size_code, quantity, unit_price FROM order_items WHERE order_id IN ($in)");
+        $it->execute($ids);
+        $by = [];
+        foreach ($it->fetchAll() as $row) {
+            $by[$row['order_id']][] = [
+                'id' => $row['product_id'], 'name' => $row['product_name'],
+                'size' => $row['size_code'], 'q' => (int)$row['quantity'], 'u' => (float)$row['unit_price']
+            ];
+        }
+        foreach ($orders as &$o) { $o['items'] = $by[$o['order_id']] ?? []; }
+        unset($o);
+    }
+    jsonResponse(['status' => 'success', 'data' => $orders]);
+}
+
+if ($action === 'update_status' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $data = getJsonBody();
+    $orderId = (int)($data['order_id'] ?? 0);
+    $map = [
+        'pending' => 'pending', 'confirmed' => 'confirmed', 'preparing' => 'preparing',
+        'shipping' => 'shipping', 'delivered' => 'delivered', 'cancelled' => 'cancelled',
+        'Pending' => 'pending', 'Processing' => 'preparing', 'Shipping' => 'shipping',
+        'Completed' => 'delivered', 'Cancelled' => 'cancelled'
+    ];
+    $status = $map[$data['status'] ?? ''] ?? '';
+    if ($orderId < 1 || $status === '') jsonResponse(['status' => 'error', 'message' => 'Trạng thái không hợp lệ'], 400);
+    $old = $conn->prepare("SELECT status FROM orders WHERE order_id = ?");
+    $old->execute([$orderId]);
+    $prev = $old->fetchColumn();
+    if ($prev === false) jsonResponse(['status' => 'error', 'message' => 'Không tìm thấy đơn'], 404);
+    $conn->prepare("UPDATE orders SET status = ? WHERE order_id = ?")->execute([$status, $orderId]);
+    $conn->prepare("INSERT INTO order_status_history (order_id, old_status, new_status, note) VALUES (?,?,?,?)")
+         ->execute([$orderId, $prev, $status, 'Cập nhật từ nhân viên']);
+    jsonResponse(['status' => 'success']);
+}
+
 jsonResponse(['status' => 'error', 'message' => 'Action không hợp lệ'], 400);

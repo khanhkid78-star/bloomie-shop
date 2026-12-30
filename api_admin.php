@@ -63,4 +63,22 @@ if ($action === 'stats') {
     jsonResponse(['status' => 'success', 'data' => $stats]);
 }
 
+if ($action === 'users') {
+    $rows = $conn->query("
+        SELECT u.user_id, u.email, u.full_name, u.phone, r.role_name AS role
+        FROM users u JOIN roles r ON r.role_id = u.role_id
+        ORDER BY u.user_id
+    ")->fetchAll();
+    jsonResponse(['status' => 'success', 'data' => $rows]);
+}
+
+if ($action === 'set_role' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $map = ['admin' => 1, 'clerk' => 2, 'customer' => 3];
+    $email = trim($data['email'] ?? '');
+    $role = $map[$data['role'] ?? ''] ?? 0;
+    if ($email === '' || !$role) jsonResponse(['status' => 'error', 'message' => 'Vai trò không hợp lệ'], 400);
+    $conn->prepare("UPDATE users SET role_id = ? WHERE email = ?")->execute([$role, $email]);
+    jsonResponse(['status' => 'success']);
+}
+
 jsonResponse(['status' => 'error', 'message' => 'Action không hợp lệ'], 400);
