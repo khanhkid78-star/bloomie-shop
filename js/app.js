@@ -1062,6 +1062,32 @@
         ? ['Đã xác nhận', 'ok2']
         : ['Chưa xác nhận', 'no'];
 
+    function filterOrders(list, q) {
+        const keyword = (q.id || '').trim().toLowerCase();
+        const sort = q.sort || '';
+        const range = q.range || '';
+        const days = Number(range) || 0;
+        const step = q.step || '';
+        const payf = q.payf || '';
+        const now = Date.now();
+        let filtered = (list || []).filter(o => {
+            if (days > 0 && (now - (o.created || 0)) > days * 86400000) return false;
+            const st = o.cancelled ? 'Cancelled' : (o.status || 'Pending');
+            if (step && st !== step) return false;
+            if (payf === 'yes' && !o.paid) return false;
+            if (payf === 'no' && o.paid) return false;
+            if (!keyword) return true;
+            const total = o.totals && o.totals.total != null ? String(o.totals.total) : '';
+            const digits = keyword.replace(/[^\d]/g, '');
+            const blob = [o.id, o.name, ...(o.items || []).map(i => i.name)].join(' ').toLowerCase();
+            if (blob.includes(keyword)) return true;
+            return !!(digits && total.includes(digits));
+        });
+        if (sort === 'price-asc') filtered = filtered.slice().sort((a, b) => (a.totals?.total || 0) - (b.totals?.total || 0));
+        else if (sort === 'price-desc') filtered = filtered.slice().sort((a, b) => (b.totals?.total || 0) - (a.totals?.total || 0));
+        return filtered;
+    }
+
     const statusOf = o => {
         if (o.cancelled || o.status === 'Cancelled') return ['Đã hủy', 'no'];
         if (o.status && STATUS_LABELS[o.status]) return STATUS_LABELS[o.status];
@@ -1195,21 +1221,10 @@
         const sort = q.sort || '';
         const range = q.range || '';
         const days = Number(range) || 0;
-        const now = Date.now();
-
-        let filtered = mine.filter(o => {
-            if (days > 0 && (now - (o.created || 0)) > days * 86400000) return false;
-            if (!keyword) return true;
-            const total = o.totals && o.totals.total != null ? String(o.totals.total) : '';
-            const digits = keyword.replace(/[^\d]/g, '');
-            const blob = [o.id, o.name, ...(o.items || []).map(i => i.name)].join(' ').toLowerCase();
-            if (blob.includes(keyword)) return true;
-            return !!(digits && total.includes(digits));
-        });
-        if (sort === 'price-asc') filtered = filtered.slice().sort((a, b) => (a.totals?.total || 0) - (b.totals?.total || 0));
-        else if (sort === 'price-desc') filtered = filtered.slice().sort((a, b) => (b.totals?.total || 0) - (a.totals?.total || 0));
-
-        const hasFilter = !!(keyword || sort || days);
+        const step = q.step || '';
+        const payf = q.payf || '';
+        const filtered = filterOrders(mine, q);
+        const hasFilter = !!(keyword || sort || days || step || payf);
 
         return page(`
             ${crumb([['Trang chủ', '#/'], ['Theo dõi đơn hàng']])}
@@ -1238,6 +1253,27 @@
                             <option value="90" ${range === '90' ? 'selected' : ''}>90 ngày</option>
                         </select>
                     </div>
+
+                    <div class="f" style="margin:0;min-width:150px">
+                        <label for="stepSel">Tiến độ</label>
+                        <select id="stepSel" name="step">
+                            <option value="" ${step === '' ? 'selected' : ''}>Tất cả</option>
+                            <option value="Pending" ${step === 'Pending' ? 'selected' : ''}>Chờ xử lý</option>
+                            <option value="Processing" ${step === 'Processing' ? 'selected' : ''}>Đang cắm hoa</option>
+                            <option value="Shipping" ${step === 'Shipping' ? 'selected' : ''}>Đang giao</option>
+                            <option value="Completed" ${step === 'Completed' ? 'selected' : ''}>Hoàn tất</option>
+                            <option value="Cancelled" ${step === 'Cancelled' ? 'selected' : ''}>Đã hủy</option>
+                        </select>
+                    </div>
+                    <div class="f" style="margin:0;min-width:170px">
+                        <label for="payfSel">Xác nhận TT</label>
+                        <select id="payfSel" name="payf">
+                            <option value="" ${payf === '' ? 'selected' : ''}>Tất cả</option>
+                            <option value="no" ${payf === 'no' ? 'selected' : ''}>Chưa xác nhận</option>
+                            <option value="yes" ${payf === 'yes' ? 'selected' : ''}>Đã xác nhận</option>
+                        </select>
+                    </div>
+
                     <button class="btn" type="submit">Tìm đơn</button>
                     ${hasFilter ? `<a class="btn o" href="#/theo-doi-don">Xóa lọc</a>` : ''}
                 </form>
@@ -1472,24 +1508,65 @@
     }
 
     function vClerkOrders(q = {}) {
-        const filterSt = q.status || '';
-        const list = (staffOrders || []).filter(o => {
-            const st = o.cancelled ? 'Cancelled' : (o.status || 'Pending');
-            return !filterSt || st === filterSt;
-        });
+        const keyword = (q.id || '').trim().toLowerCase();
+        const sort = q.sort || '';
+        const range = q.range || '';
+        const days = Number(range) || 0;
+        const step = q.step || '';
+        const payf = q.payf || '';
+        const list = filterOrders(staffOrders || [], q);
+        const hasFilter = !!(keyword || sort || days || step || payf);
 
         return page(`
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin:16px 0">
-                <div>
-                    <span class="role-pill">Nhân viên</span>
-                    <h1 class="page-t" style="margin:6px 0 0">Quản lý &amp; tiếp nhận đơn hàng</h1>
-                </div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap">
-                    ${['', 'Pending', 'Processing', 'Shipping', 'Completed', 'Cancelled'].map(st => `
-                        <a class="btn btn-sm ${filterSt === st ? '' : 'o'}" href="#/clerk/orders${st ? '?status=' + st : ''}">
-                            ${st ? STATUS_LABELS[st][0] : 'Tất cả'}
-                        </a>`).join('')}
-                </div>
+            <div style="margin:16px 0">
+                <span class="role-pill">Nhân viên</span>
+                <h1 class="page-t" style="margin:6px 0 0">Quản lý &amp; tiếp nhận đơn hàng</h1>
+            </div>
+            <div class="box">
+                <form class="track-find" data-form="clerk-find" novalidate>
+                    <div class="f" style="margin:0;flex:1;min-width:200px">
+                        <label for="oid">Tìm đơn</label>
+                        <input id="oid" name="oid" type="search" placeholder="Mã đơn, tên hoặc số tiền" value="${esc(q.id || '')}">
+                    </div>
+                    <div class="f" style="margin:0;min-width:150px">
+                        <label for="sortPrice">Giá</label>
+                        <select id="sortPrice" name="sort">
+                            <option value="" ${sort === '' ? 'selected' : ''}>Mặc định</option>
+                            <option value="price-asc" ${sort === 'price-asc' ? 'selected' : ''}>Giá tăng dần</option>
+                            <option value="price-desc" ${sort === 'price-desc' ? 'selected' : ''}>Giá giảm dần</option>
+                        </select>
+                    </div>
+                    <div class="f" style="margin:0;min-width:160px">
+                        <label for="dateRange">Thời gian đặt</label>
+                        <select id="dateRange" name="range">
+                            <option value="" ${days === 0 ? 'selected' : ''}>Tất cả</option>
+                            <option value="7" ${range === '7' ? 'selected' : ''}>7 ngày</option>
+                            <option value="30" ${range === '30' ? 'selected' : ''}>30 ngày</option>
+                            <option value="90" ${range === '90' ? 'selected' : ''}>90 ngày</option>
+                        </select>
+                    </div>
+                    <div class="f" style="margin:0;min-width:150px">
+                        <label for="stepSel">Tiến độ</label>
+                        <select id="stepSel" name="step">
+                            <option value="" ${step === '' ? 'selected' : ''}>Tất cả</option>
+                            <option value="Pending" ${step === 'Pending' ? 'selected' : ''}>Chờ xử lý</option>
+                            <option value="Processing" ${step === 'Processing' ? 'selected' : ''}>Đang cắm hoa</option>
+                            <option value="Shipping" ${step === 'Shipping' ? 'selected' : ''}>Đang giao</option>
+                            <option value="Completed" ${step === 'Completed' ? 'selected' : ''}>Hoàn tất</option>
+                            <option value="Cancelled" ${step === 'Cancelled' ? 'selected' : ''}>Đã hủy</option>
+                        </select>
+                    </div>
+                    <div class="f" style="margin:0;min-width:170px">
+                        <label for="payfSel">Xác nhận TT</label>
+                        <select id="payfSel" name="payf">
+                            <option value="" ${payf === '' ? 'selected' : ''}>Tất cả</option>
+                            <option value="no" ${payf === 'no' ? 'selected' : ''}>Chưa xác nhận</option>
+                            <option value="yes" ${payf === 'yes' ? 'selected' : ''}>Đã xác nhận</option>
+                        </select>
+                    </div>
+                    <button class="btn" type="submit">Tìm đơn</button>
+                    ${hasFilter ? `<a class="btn o" href="#/clerk/orders">Xóa lọc</a>` : ''}
+                </form>
             </div>
 
             <div class="tbl-wrap">
@@ -1521,7 +1598,7 @@
                             <td><b style="color:var(--price)">${money(o.totals.total)}</b></td>
                             <td>
                                 <span class="st ${stCls}">${stTxt}</span>
-                                ${o.pay === 'bank' && !o.paid ? '<br><span class="st no" style="margin-top:6px">Chưa xác nhận TT</span>' : ''}
+                                ${o.pay === 'bank' ? `<br><span class="st ${o.paid ? 'ok2' : 'no'}" style="margin-top:6px">${o.paid ? 'Đã xác nhận TT' : 'Chưa xác nhận TT'}</span>` : ''}
                             </td>
                             <td>
                                 <select data-order-status="${esc(o.id)}">
@@ -1803,11 +1880,7 @@
                 ${src
                     ? `<div class="proof-frame" data-zoom style="position:relative;width:100%;height:220px;max-height:220px;overflow:hidden"><img src="${esc(src)}" alt="Ảnh minh chứng chuyển khoản" style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain;object-position:center"></div>`
                     : `<p class="hint">Chưa có ảnh minh chứng.</p>`}
-                <div style="display:flex;justify-content:flex-end;margin-top:12px">
-                    ${o.paid
-                        ? `<span class="st ok2">Đã xác nhận</span>`
-                        : `<button type="button" class="btn" data-clerk-paid="${esc(o.id)}">Xác nhận thanh toán</button>`}
-                </div>
+                ${o.paid ? '' : `<div style="display:flex;justify-content:flex-end;margin-top:12px"><button type="button" class="btn" data-clerk-paid="${esc(o.id)}">Xác nhận thanh toán</button></div>`}
             </div>`;
         box.classList.add('on');
     }
@@ -2512,14 +2585,33 @@
                 const id = (f.oid.value || '').trim();
                 const sort = f.sort ? f.sort.value : '';
                 const range = f.range ? f.range.value : '';
+                const step = f.step ? f.step.value : '';
+                const payf = f.payf ? f.payf.value : '';
                 const u = new URLSearchParams();
                 if (id) u.set('id', id);
                 if (sort) u.set('sort', sort);
                 if (range) u.set('range', range);
+                if (step) u.set('step', step);
+                if (payf) u.set('payf', payf);
                 const qs = u.toString();
                 location.hash = '#/theo-doi-don' + (qs ? '?' + qs : '');
                 break;
             }
+
+            case 'clerk-find': {
+                const f = form.elements;
+                const u = new URLSearchParams();
+                const id = (f.oid.value || '').trim();
+                if (id) u.set('id', id);
+                if (f.sort && f.sort.value) u.set('sort', f.sort.value);
+                if (f.range && f.range.value) u.set('range', f.range.value);
+                if (f.step && f.step.value) u.set('step', f.step.value);
+                if (f.payf && f.payf.value) u.set('payf', f.payf.value);
+                const qs = u.toString();
+                location.hash = '#/clerk/orders' + (qs ? '?' + qs : '');
+                break;
+            }
+
             case 'admin-prod': {
                 if (!validate(form, { pname: rLen(2, 'Nhập tên sản phẩm') })) return;
                 const f = form.elements;
