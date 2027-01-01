@@ -1836,6 +1836,7 @@
                 .map(([v, n]) => `<option value="${v}" ${role === v ? 'selected' : ''}>${n}</option>`).join('');
         box.innerHTML = `
             <form class="user-card" data-user-form novalidate>
+                <button type="button" class="x user-x" data-user-close aria-label="Đóng">${ic('x')}</button>
                 <h2>${creating ? 'Thêm người dùng' : 'Sửa người dùng'}</h2>
                 <p>${creating ? 'Tạo tài khoản nhân viên hoặc quản trị. Khách hàng vẫn tự đăng ký.' : 'Sửa thông tin. Để trống mật khẩu nếu không đổi.'}</p>
                 <input type="hidden" name="mode" value="${creating ? 'create' : 'edit'}">
@@ -1857,10 +1858,9 @@
                     })}
                 </div>
                 ${!creating && (u.role === 'clerk' || u.role === 'admin')
-                    ? `<p class="hint" style="word-break:break-all">Mật khẩu đang lưu: ${esc(u.password || '')}</p>`
+                    ? `<p class="hint" style="word-break:break-all">Mật khẩu đang lưu: ${esc(u.password_plain || 'Chưa lưu, hãy đặt lại')}</p>`
                     : ''}
                 <div class="buy" style="margin-top:4px">
-                    <button class="btn o" type="button" data-user-close>Đóng</button>
                     <button class="btn" type="submit">Lưu</button>
                 </div>
             </form>`;

@@ -3562,12 +3562,25 @@ body.role-staff .acts {
     border-radius: 16px;
     padding: 22px;
     box-shadow: 0 20px 50px var(--shadow);
+    position: relative;
 }
+
+#userPop .user-x {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    cursor: pointer;
+}
+
 #userPop .user-card h2 {
     margin: 0 0 4px;
     font-family: var(--font-display);
     font-size: 24px;
     font-weight: 600;
+    padding-right: 40px;
 }
 #userPop .user-card > p {
     margin: 0 0 14px;
