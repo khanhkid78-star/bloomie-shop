@@ -129,4 +129,11 @@ if ($action === 'update_profile' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     ]);
 }
 
+if ($action === 'delete_account' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $userId = (int)($data['user_id'] ?? 0);
+    if ($userId < 1) jsonResponse(['status' => 'error', 'message' => 'Không tìm thấy tài khoản'], 400);
+    $conn->prepare("UPDATE users SET is_active=0 WHERE user_id=?")->execute([$userId]);
+    jsonResponse(['status' => 'success', 'message' => 'Đã xóa tài khoản']);
+}
+
 jsonResponse(['status' => 'error', 'message' => 'Action không hợp lệ'], 400);

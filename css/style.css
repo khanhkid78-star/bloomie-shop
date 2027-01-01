@@ -3605,3 +3605,10 @@ body.role-staff .acts {
         grid-template-columns: 1fr;
     }
 }
+
+body.role-staff a.act[href="#/yeu-thich"] {
+    display: none;
+}
+#userPop .buy {
+    justify-content: flex-end;
+}

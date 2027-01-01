@@ -214,4 +214,14 @@ if ($action === 'confirm_payment' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     jsonResponse(['status' => 'success']);
 }
 
+if ($action === 'delete' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $order = findOrderRow($conn, getJsonBody());
+    if (!$order) jsonResponse(['status' => 'error', 'message' => 'Không tìm thấy đơn hàng'], 404);
+    $oid = (int)$order['order_id'];
+    $conn->prepare("DELETE FROM orders WHERE order_id=?")->execute([$oid]);
+    $file = __DIR__ . '/uploads/proofs/' . $oid . '.jpg';
+    if (is_file($file)) unlink($file);
+    jsonResponse(['status' => 'success']);
+}
+
 jsonResponse(['status' => 'error', 'message' => 'Action không hợp lệ'], 400);

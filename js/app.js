@@ -138,7 +138,22 @@
     const getCategories = () => CATEGORIES_CACHE || [];
     const setCategories = list => { CATEGORIES_CACHE = list; LS.set('bl_categories', list); };
 
-    // Vẫn giữ users/orders local để admin/clerk panel cũ hoạt động (sẽ dần chuyển API)
+    async function reloadCatalog() {
+        PRODUCTS_CACHE = null;
+        CATEGORIES_CACHE = null;
+        await Promise.all([loadProducts(), loadCategories()]);
+    }
+
+    async function refreshFavs() {
+        const uid = S.user && (S.user.id || S.user.user_id);
+        if (!uid) return;
+        const res = await API.get('api_products.php?action=favs&user_id=' + encodeURIComponent(uid));
+        S.favs = (res.data || []).map(Number);
+        save();
+        counts();
+    }
+
+    
     const users = () => LS.get('bl_users', {});
     const orders = () => LS.get('bl_orders', []);
 
@@ -1087,6 +1102,67 @@
         return filtered;
     }
 
+    function matchKeyword(keyword, parts) {
+        if (!keyword) return true;
+        const blob = parts.filter(v => v != null && v !== '').join(' ').toLowerCase();
+        if (blob.includes(keyword)) return true;
+        const digits = keyword.replace(/[^\d]/g, '');
+        return !!(digits && parts.some(p => String(p == null ? '' : p).replace(/[^\d]/g, '').includes(digits)));
+    }
+
+    function filterProducts(list, q) {
+        const keyword = (q.q || '').trim().toLowerCase();
+        const cat = q.cat || '';
+        const stock = q.stock || '';
+        const sort = q.sort || '';
+        let rows = (list || []).filter(p => {
+            const st = Number(p.stock ?? 0);
+            if (cat && !(p.tags || []).includes(cat) && p.category_slug !== cat) return false;
+            if (stock === 'low' && !(st > 0 && st <= 5)) return false;
+            if (stock === 'ok' && st <= 5) return false;
+            if (stock === 'out' && st > 0) return false;
+            return matchKeyword(keyword, [p.name, p.id, p.price]);
+        });
+        if (sort === 'price-asc') rows = rows.slice().sort((a, b) => Number(a.price) - Number(b.price));
+        else if (sort === 'price-desc') rows = rows.slice().sort((a, b) => Number(b.price) - Number(a.price));
+        else if (sort === 'stock-asc') rows = rows.slice().sort((a, b) => Number(a.stock ?? 0) - Number(b.stock ?? 0));
+        else if (sort === 'stock-desc') rows = rows.slice().sort((a, b) => Number(b.stock ?? 0) - Number(a.stock ?? 0));
+        else if (sort === 'name-asc') rows = rows.slice().sort((a, b) => String(a.name).localeCompare(String(b.name), 'vi'));
+        else if (sort === 'name-desc') rows = rows.slice().sort((a, b) => String(b.name).localeCompare(String(a.name), 'vi'));
+        return rows;
+    }
+
+    function staffFind(formName, clearHref, q, placeholder, fields) {
+        const on = !!(q.q || fields.some(f => q[f.key]));
+        return `
+            <div class="box">
+                <form class="track-find" data-form="${formName}" novalidate>
+                    <div class="f">
+                        <label for="${formName}-q">Tìm kiếm</label>
+                        <input id="${formName}-q" name="q" type="search" placeholder="${placeholder}" value="${esc(q.q || '')}">
+                    </div>
+                    ${fields.map(f => `
+                        <div class="f">
+                            <label for="${formName}-${f.key}">${f.label}</label>
+                            <select id="${formName}-${f.key}" name="${f.key}">
+                                ${f.options.map(([v, n]) => `<option value="${esc(v)}" ${String(q[f.key] || '') === String(v) ? 'selected' : ''}>${esc(n)}</option>`).join('')}
+                            </select>
+                        </div>`).join('')}
+                    <button class="btn" type="submit">Tìm</button>
+                    ${on ? `<a class="btn o" href="${clearHref}">Xóa lọc</a>` : ''}
+                </form>
+            </div>`;
+    }
+
+    function productFindFields() {
+        const cats = getCategories();
+        return [
+            { key: 'cat', label: 'Danh mục', options: [['', 'Tất cả'], ...cats.map(c => [c.id, c.name])] },
+            { key: 'stock', label: 'Tồn kho', options: [['', 'Tất cả'], ['low', 'Sắp hết (≤ 5)'], ['ok', 'Còn nhiều'], ['out', 'Hết hàng']] },
+            { key: 'sort', label: 'Sắp xếp', options: [['', 'Mặc định'], ['name-asc', 'Tên A → Z'], ['name-desc', 'Tên Z → A'], ['price-asc', 'Giá tăng dần'], ['price-desc', 'Giá giảm dần'], ['stock-asc', 'Tồn tăng dần'], ['stock-desc', 'Tồn giảm dần']] }
+        ];
+    }
+
     const statusOf = o => {
         if (o.cancelled || o.status === 'Cancelled') return ['Đã hủy', 'no'];
         if (o.status && STATUS_LABELS[o.status]) return STATUS_LABELS[o.status];
@@ -1381,6 +1457,7 @@
                 if (!S.user.role) S.user.role = 'customer';
                 toast('Đăng nhập thành công');
                 save();
+                refreshFavs().catch(() => {});
                 counts();
                 syncRoleChrome();
                 const pending = authPending;
@@ -1614,13 +1691,15 @@
             </div>`);
     }
 
-    function vClerkProducts() {
+    function vClerkProducts(q = {}) {
         const cats = catMap();
+        const rows = filterProducts(getProducts(), q);
         return page(`
             <div style="margin:16px 0">
                 <span class="role-pill">Nhân viên</span>
                 <h1 class="page-t" style="margin:6px 0 0">Quản lý tồn kho sản phẩm</h1>
             </div>
+            ${staffFind('clerk-stock', '#/clerk/products', q, 'Tên, mã hoặc giá', productFindFields())}
             <div class="tbl-wrap">
                 <table class="tbl">
                     <tr>
@@ -1631,7 +1710,7 @@
                         <th>Tình trạng kho</th>
                         <th>Cập nhật số lượng nhập</th>
                     </tr>
-                    ${getProducts().map(p => {
+                    ${rows.length ? rows.map(p => {
                         const st = Number(p.stock ?? 0);
                         return `
                         <tr>
@@ -1640,16 +1719,18 @@
                             <td>${(p.tags || []).map(t => cats[t] || t).join(', ')}</td>
                             <td>${money(p.price)}</td>
                             <td>
-                                ${st <= 5
-                                    ? `<span class="st no" style="color:var(--price)">Sắp hết (${st})</span>`
-                                    : `<span class="st ok2">Còn hàng (${st})</span>`}
+                                ${st <= 0
+                                    ? `<span class="st no" style="color:var(--price)">Hết hàng</span>`
+                                    : st <= 5
+                                        ? `<span class="st no" style="color:var(--price)">Sắp hết (${st})</span>`
+                                        : `<span class="st ok2">Còn hàng (${st})</span>`}
                             </td>
                             <td style="white-space:nowrap">
                                 <input type="number" min="0" value="${st}" data-stock="${p.id}" style="width:84px;padding:7px 10px;border:1px solid var(--line);border-radius:8px">
                                 <button class="btn btn-sm" data-save-stock="${p.id}">Cập nhật</button>
                             </td>
                         </tr>`;
-                    }).join('')}
+                    }).join('') : `<tr><td colspan="6" style="text-align:center;padding:24px">Không tìm thấy sản phẩm.</td></tr>`}
                 </table>
             </div>`);
     }
@@ -1700,9 +1781,10 @@
     }
 
     let editProdId = null;
-    function vAdminProducts() {
+    function vAdminProducts(q = {}) {
         const prods = getProducts();
         const cats = getCategories();
+        const rows = filterProducts(prods, q);
         const editing = editProdId ? prods.find(p => p.id == editProdId) : null;
 
         return page(`
@@ -1710,12 +1792,12 @@
                 <span class="role-pill">Quản trị viên</span>
                 <h1 class="page-t" style="margin:6px 0 0">Quản lý Sản phẩm (CRUD)</h1>
             </div>
-
+            ${staffFind('admin-prod-find', '#/admin/products', q, 'Tên, mã hoặc giá', productFindFields())}
             <div class="co">
                 <div class="tbl-wrap">
                     <table class="tbl">
                         <tr><th>ID</th><th>Tên sản phẩm</th><th>Danh mục</th><th>Giá</th><th>Kho</th><th>Thao tác</th></tr>
-                        ${prods.map(p => `
+                        ${rows.length ? rows.map(p => `
                             <tr>
                                 <td>#${p.id}</td>
                                 <td><b>${esc(p.name)}</b></td>
@@ -1726,7 +1808,7 @@
                                     <button class="btn btn-sm o" data-edit-prod="${p.id}">Sửa</button>
                                     <button class="btn btn-sm btn-danger" data-del-prod="${p.id}">Xóa</button>
                                 </td>
-                            </tr>`).join('')}
+                            </tr>`).join('') : `<tr><td colspan="6" style="text-align:center;padding:24px">Không tìm thấy sản phẩm.</td></tr>`}
                     </table>
                 </div>
 
@@ -1755,21 +1837,27 @@
     }
 
     let editCatId = null;
-    function vAdminCategories() {
-        const cats = getCategories();
-        const editing = editCatId ? cats.find(c => c.id === editCatId) : null;
+    function vAdminCategories(q = {}) {
+        const keyword = (q.q || '').trim().toLowerCase();
+        const sort = q.sort || '';
+        let cats = getCategories().filter(c => matchKeyword(keyword, [c.id, c.name, c.desc]));
+        if (sort === 'name-desc') cats = cats.slice().sort((a, b) => String(b.name).localeCompare(String(a.name), 'vi'));
+        else if (sort === 'name-asc') cats = cats.slice().sort((a, b) => String(a.name).localeCompare(String(b.name), 'vi'));
+        const editing = editCatId ? getCategories().find(c => c.id === editCatId) : null;
 
         return page(`
             <div style="margin:16px 0">
                 <span class="role-pill">Quản trị viên</span>
                 <h1 class="page-t" style="margin:6px 0 0">Quản lý Danh mục hoa</h1>
             </div>
-
+            ${staffFind('admin-cat-find', '#/admin/categories', q, 'Tên hoặc mã danh mục', [
+                { key: 'sort', label: 'Sắp xếp', options: [['', 'Mặc định'], ['name-asc', 'Tên A → Z'], ['name-desc', 'Tên Z → A']] }
+            ])}
             <div class="co">
                 <div class="tbl-wrap">
                     <table class="tbl">
                         <tr><th>Mã danh mục</th><th>Tên danh mục</th><th>Mô tả</th><th>Thao tác</th></tr>
-                        ${cats.map(c => `
+                        ${cats.length ? cats.map(c => `
                             <tr>
                                 <td><code>${esc(c.id)}</code></td>
                                 <td><b>${esc(c.name)}</b></td>
@@ -1778,7 +1866,7 @@
                                     <button class="btn btn-sm o" data-edit-cat="${esc(c.id)}">Sửa</button>
                                     <button class="btn btn-sm btn-danger" data-del-cat="${esc(c.id)}">Xóa</button>
                                 </td>
-                            </tr>`).join('')}
+                            </tr>`).join('') : `<tr><td colspan="4" style="text-align:center;padding:24px">Không tìm thấy danh mục.</td></tr>`}
                     </table>
                 </div>
 
@@ -1795,8 +1883,13 @@
             </div>`);
     }
 
-    function vAdminUsers() {
-        const db = staffUsers || [];
+    function vAdminUsers(q = {}) {
+        const keyword = (q.q || '').trim().toLowerCase();
+        const role = q.role || '';
+        const db = (staffUsers || []).filter(u => {
+            if (role && u.role !== role) return false;
+            return matchKeyword(keyword, [u.full_name || u.name, u.email, u.phone]);
+        });
         return page(`
             <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0">
                 <div>
@@ -1805,6 +1898,9 @@
                 </div>
                 <button class="btn" type="button" data-user-new>Thêm người dùng</button>
             </div>
+            ${staffFind('admin-user-find', '#/admin/users', q, 'Tên, email hoặc số điện thoại', [
+                { key: 'role', label: 'Vai trò', options: [['', 'Tất cả'], ['customer', 'Khách hàng'], ['clerk', 'Nhân viên'], ['admin', 'Quản trị viên']] }
+            ])}
             <div class="tbl-wrap">
                 <table class="tbl">
                     <tr><th>Họ tên</th><th>Email</th><th>SĐT</th><th>Vai trò</th><th>Mật khẩu</th></tr>
@@ -1815,7 +1911,7 @@
                             <td>${esc(u.phone || '—')}</td>
                             <td>${esc(u.role || '')}</td>
                             <td><small style="word-break:break-all">${(u.role === 'clerk' || u.role === 'admin') ? esc(u.password_plain || 'Chưa lưu, hãy đặt lại') : '—'}</small></td>
-                        </tr>`).join('') || '<tr><td colspan="5" style="text-align:center;padding:24px">Chưa có tài khoản.</td></tr>'}
+                        </tr>`).join('') || '<tr><td colspan="5" style="text-align:center;padding:24px">Không tìm thấy tài khoản.</td></tr>'}
                 </table>
             </div>`);
     }
@@ -2120,15 +2216,15 @@
                 break;
             case 'clerk':
                 if (seg[1] === 'orders') { html = vClerkOrders(q); nav = 'clerk-orders'; }
-                else if (seg[1] === 'products') { html = vClerkProducts(); nav = 'clerk-products'; }
+                else if (seg[1] === 'products') { html = vClerkProducts(q); nav = 'clerk-products'; }
                 else { html = vClerkDashboard(); nav = 'clerk-dashboard'; }
                 title = 'Nhân viên | Bloomie';
                 break;
             case 'admin':
-                if (seg[1] === 'products') { html = vAdminProducts(); nav = 'admin-products'; }
-                else if (seg[1] === 'categories') { html = vAdminCategories(); nav = 'admin-categories'; }
-                else if (seg[1] === 'users') { html = vAdminUsers(); nav = 'admin-users'; }
-                else if (seg[1] === 'orders') { html = vAdminOrders(); nav = 'admin-orders'; }
+                if (seg[1] === 'products') { html = vAdminProducts(q); nav = 'admin-products'; }
+                else if (seg[1] === 'categories') { html = vAdminCategories(q); nav = 'admin-categories'; }
+                else if (seg[1] === 'users') { html = vAdminUsers(q); nav = 'admin-users'; }
+                else if (seg[1] === 'orders') { html = vAdminOrders(q); nav = 'admin-orders'; }
                 else { html = vAdminDashboard(); nav = 'admin-dashboard'; }
                 title = 'Quản trị | Bloomie';
                 break;
@@ -2416,11 +2512,14 @@
         // Admin xóa User
         if (el = c('[data-del-user]')) {
             const email = el.dataset.delUser;
-            const db = users();
-            delete db[email];
-            LS.set('bl_users', db);
-            toast('Đã xóa tài khoản ' + email);
-            route();
+            API.post('api_admin.php?action=delete_user', { email })
+                .then(res => {
+                    if (!res || res.status !== 'success') { toast((res && res.message) || 'Không xóa được'); return; }
+                    staffUsers = null;
+                    toast('Đã khóa tài khoản ' + email);
+                    route();
+                })
+                .catch(() => toast('Không kết nối được server'));
             return;
         }
 
@@ -2435,12 +2534,18 @@
             route();
             return;
         }
+
         if (el = c('[data-del-prod]')) {
             const id = el.dataset.delProd;
-            setProducts(getProducts().filter(p => p.id != id));
-            if (editProdId == id) editProdId = null;
-            toast('Đã xóa sản phẩm');
-            route();
+            API.post('api_products.php?action=delete_product', { product_id: Number(id) })
+                .then(async res => {
+                    if (!res || res.status !== 'success') { toast((res && res.message) || 'Không xóa được'); return; }
+                    if (String(editProdId) === String(id)) editProdId = null;
+                    await reloadCatalog();
+                    toast('Đã ẩn sản phẩm');
+                    route();
+                })
+                .catch(() => toast('Không kết nối được server'));
             return;
         }
 
@@ -2455,21 +2560,35 @@
             route();
             return;
         }
+
         if (el = c('[data-del-cat]')) {
             const id = el.dataset.delCat;
-            setCategories(getCategories().filter(cat => cat.id !== id));
-            if (editCatId === id) editCatId = null;
-            toast('Đã xóa danh mục');
-            route();
+            API.post('api_products.php?action=delete_category', { slug: id })
+                .then(async res => {
+                    if (!res || res.status !== 'success') { toast((res && res.message) || 'Không xóa được'); return; }
+                    if (editCatId === id) editCatId = null;
+                    await reloadCatalog();
+                    toast('Đã ẩn danh mục');
+                    route();
+                })
+                .catch(() => toast('Không kết nối được server'));
             return;
         }
 
         // Admin xóa đơn hàng lỗi
         if (el = c('[data-del-order]')) {
             const id = el.dataset.delOrder;
-            LS.set('bl_orders', orders().filter(o => o.id !== id));
-            toast('Đã xóa đơn hàng ' + id);
-            route();
+            const cur = (staffOrders || []).find(o => String(o.id) === String(id)) || findOrder(id);
+            if (!cur) { toast('Không tìm thấy đơn'); return; }
+            API.post('api_orders.php?action=delete', { order_id: cur.order_id || 0, order_code: cur.id })
+                .then(res => {
+                    if (!res || res.status !== 'success') { toast((res && res.message) || 'Không xóa được'); return; }
+                    staffOrders = null;
+                    myOrders = null;
+                    toast('Đã xóa đơn hàng ' + id);
+                    route();
+                })
+                .catch(() => toast('Không kết nối được server'));
             return;
         }
 
@@ -2497,20 +2616,26 @@
 
         if (el = c('[data-fav]')) {
             const id = +el.dataset.fav;
-            if (!requireUser(() => {
+            const toggle = () => {
                 const i = S.favs.indexOf(id);
                 if (i < 0) { S.favs.push(id); toast('Đã thêm vào yêu thích'); }
                 else S.favs.splice(i, 1);
                 save(); counts(); bump($('#favN'));
                 if (location.hash.startsWith('#/yeu-thich')) route();
-                else $$(`[data-fav="${id}"]`).forEach(b => { b.classList.toggle('on', S.favs.includes(id)); b.setAttribute('aria-pressed', S.favs.includes(id)); });
-            })) return;
-            const i = S.favs.indexOf(id);
-            if (i < 0) { S.favs.push(id); toast('Đã thêm vào yêu thích'); }
-            else S.favs.splice(i, 1);
-            save(); counts(); bump($('#favN'));
-            if (location.hash.startsWith('#/yeu-thich')) route();
-            else $$(`[data-fav="${id}"]`).forEach(b => { b.classList.toggle('on', i < 0); b.setAttribute('aria-pressed', i < 0); });
+                else $$(`[data-fav="${id}"]`).forEach(b => {
+                    const on = S.favs.includes(id);
+                    b.classList.toggle('on', on);
+                    b.setAttribute('aria-pressed', on);
+                });
+                const uid = S.user && (S.user.id || S.user.user_id);
+                if (uid) {
+                    API.post('api_products.php?action=fav_toggle', { user_id: uid, product_id: id })
+                        .then(res => { if (!res || res.status !== 'success') toast((res && res.message) || 'Không lưu được yêu thích'); })
+                        .catch(() => toast('Không lưu được yêu thích'));
+                }
+            };
+            if (!requireUser(toggle)) return;
+            toggle();
             return;
         }
 
@@ -2530,22 +2655,28 @@
             if (!requireUser(() => { addToCart(D.id, D.size, D.qty); location.hash = '#/thanh-toan'; })) return;
             addToCart(D.id, D.size, D.qty); location.hash = '#/thanh-toan'; return;
         }
+
         if (c('[data-del-account]')) {
             if (!S.user) return;
             if (!confirm('Bạn chắc chắn muốn xóa tài khoản? Thao tác này không hoàn tác.')) return;
-            const em = S.user.email;
-            const db = users();
-            delete db[em];
-            LS.set('bl_users', db);
-            S.user = null;
-            save();
-            counts();
-            syncRoleChrome();
-            toast('Đã xóa tài khoản');
-            location.hash = '#/';
-            route();
+            const uid = S.user.id || S.user.user_id || 0;
+            API.post('api_auth.php?action=delete_account', { user_id: uid })
+                .then(res => {
+                    if (!res || res.status !== 'success') { toast((res && res.message) || 'Không xóa được'); return; }
+                    S.user = null;
+                    S.favs = [];
+                    myOrders = null;
+                    save();
+                    counts();
+                    syncRoleChrome();
+                    toast('Đã xóa tài khoản');
+                    location.hash = '#/';
+                    route();
+                })
+                .catch(() => toast('Không kết nối được server'));
             return;
         }
+
         if (el = c('[data-inc]')) { changeQty(el.dataset.inc, 1); return; }
         if (el = c('[data-dec]')) { changeQty(el.dataset.dec, -1); return; }
         if (el = c('[data-rm]')) { delete S.cart[el.dataset.rm]; save(); renderDrawer(); return; }
@@ -2632,6 +2763,16 @@
             return;
         }
     });
+
+    function pushStaffFind(hashBase, form) {
+        const f = form.elements;
+        const u = new URLSearchParams();
+        ['q', 'cat', 'stock', 'sort', 'role'].forEach(k => {
+            if (f[k] && String(f[k].value || '').trim()) u.set(k, String(f[k].value).trim());
+        });
+        const qs = u.toString();
+        location.hash = hashBase + (qs ? '?' + qs : '');
+    }
 
     document.addEventListener('submit', e => {
         const userForm = e.target.closest('form[data-user-form]');
@@ -2782,70 +2923,56 @@
                 break;
             }
 
+            case 'clerk-stock':
+                pushStaffFind('#/clerk/products', form);
+                break;
+            case 'admin-prod-find':
+                pushStaffFind('#/admin/products', form);
+                break;
+            case 'admin-cat-find':
+                pushStaffFind('#/admin/categories', form);
+                break;
+            case 'admin-user-find':
+                pushStaffFind('#/admin/users', form);
+                break;
+
             case 'admin-prod': {
                 if (!validate(form, { pname: rLen(2, 'Nhập tên sản phẩm') })) return;
                 const f = form.elements;
-                const pid = f.pid.value;
-                const prods = getProducts();
                 const price = Math.max(10000, Number(f.pprice.value) || 0);
                 const stock = Math.max(0, Number(f.pstock.value) || 0);
-
-                if (pid) {
-                    const updated = prods.map(p => p.id == pid ? {
-                        ...p,
-                        name: f.pname.value.trim(),
-                        tags: [f.pcat.value],
-                        price,
-                        old: Math.max(p.old || 0, Math.round(price * 1.2)),
-                        stock,
-                        image_url: f.pimg.value.trim(),
-                        desc: f.pdesc.value.trim()
-                    } : p);
-                    setProducts(updated);
+                API.post('api_products.php?action=save_product', {
+                    product_id: Number(f.pid.value) || 0,
+                    name: f.pname.value.trim(),
+                    category: f.pcat.value,
+                    price,
+                    stock,
+                    image_url: f.pimg.value.trim(),
+                    description: f.pdesc.value.trim()
+                }).then(async res => {
+                    if (!res || res.status !== 'success') { toast((res && res.message) || 'Không lưu được sản phẩm'); return; }
                     editProdId = null;
-                    toast('Đã cập nhật sản phẩm');
-                } else {
-                    const nextId = prods.reduce((m, p) => Math.max(m, Number(p.id) || 0), 0) + 1;
-                    prods.unshift({
-                        id: nextId,
-                        name: f.pname.value.trim(),
-                        price,
-                        old: Math.round(price * 1.2),
-                        rate: 5.0,
-                        tags: [f.pcat.value],
-                        stock,
-                        image_url: f.pimg.value.trim(),
-                        desc: f.pdesc.value.trim()
-                    });
-                    setProducts(prods);
-                    toast('Đã thêm sản phẩm mới');
-                }
-                route();
+                    await reloadCatalog();
+                    toast(f.pid.value ? 'Đã cập nhật sản phẩm' : 'Đã thêm sản phẩm mới');
+                    route();
+                }).catch(() => toast('Không kết nối được server'));
                 break;
             }
+
             case 'admin-cat': {
                 if (!validate(form, { cname: rLen(2, 'Nhập tên danh mục') })) return;
                 const f = form.elements;
-                const oldId = f.oldId.value;
-                const cats = getCategories();
-                const name = f.cname.value.trim();
-                const desc = f.cdesc.value.trim();
-
-                if (oldId) {
-                    setCategories(cats.map(c => c.id === oldId ? { ...c, name, desc } : c));
+                API.post('api_products.php?action=save_category', {
+                    old_slug: f.oldId.value,
+                    name: f.cname.value.trim(),
+                    description: f.cdesc.value.trim()
+                }).then(async res => {
+                    if (!res || res.status !== 'success') { toast((res && res.message) || 'Không lưu được danh mục'); return; }
                     editCatId = null;
-                    toast('Đã cập nhật danh mục');
-                } else {
-                    const slug = norm(name).replace(/[^a-z0-9]/g, '') || ('cat' + Date.now());
-                    if (cats.some(c => c.id === slug)) {
-                        toast('Danh mục này đã tồn tại');
-                        return;
-                    }
-                    cats.push({ id: slug, name, desc });
-                    setCategories(cats);
-                    toast('Đã thêm danh mục mới');
-                }
-                route();
+                    await reloadCatalog();
+                    toast(f.oldId.value ? 'Đã cập nhật danh mục' : 'Đã thêm danh mục mới');
+                    route();
+                }).catch(() => toast('Không kết nối được server'));
                 break;
             }
         }
@@ -2853,7 +2980,7 @@
 
     /* ---------- khởi động ---------- */
     // Load products + categories từ backend trước, rồi mới render
-    Promise.all([loadProducts(), loadCategories()])
+    Promise.all([loadProducts(), loadCategories(), S.user ? refreshFavs() : Promise.resolve()])
         .then(() => {
             renderDrawer();
             route();

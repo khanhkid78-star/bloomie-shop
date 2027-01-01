@@ -76,6 +76,7 @@ if ($action === 'users') {
     $rows = $conn->query("
         SELECT u.user_id, u.email, u.full_name, u.phone, u.address, u.password, u.password_plain, r.role_name AS role
         FROM users u JOIN roles r ON r.role_id = u.role_id
+        WHERE u.is_active = 1
         ORDER BY u.user_id
     ")->fetchAll();
     jsonResponse(['status' => 'success', 'data' => $rows]);
@@ -132,6 +133,21 @@ if ($action === 'set_role' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $role = $map[$data['role'] ?? ''] ?? 0;
     if ($email === '' || !$role) jsonResponse(['status' => 'error', 'message' => 'Vai trò không hợp lệ'], 400);
     $conn->prepare("UPDATE users SET role_id = ? WHERE email = ?")->execute([$role, $email]);
+    jsonResponse(['status' => 'success']);
+}
+
+if ($action === 'delete_user' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $email = trim($data['email'] ?? '');
+    if ($email === '') jsonResponse(['status' => 'error', 'message' => 'Thiếu email'], 400);
+    $st = $conn->prepare("SELECT user_id, role_id FROM users WHERE email=? AND is_active=1");
+    $st->execute([$email]);
+    $u = $st->fetch();
+    if (!$u) jsonResponse(['status' => 'error', 'message' => 'Không tìm thấy tài khoản'], 404);
+    if ((int)$u['role_id'] === 1) {
+        $n = (int)$conn->query("SELECT COUNT(*) FROM users WHERE role_id=1 AND is_active=1")->fetchColumn();
+        if ($n <= 1) jsonResponse(['status' => 'error', 'message' => 'Không xóa quản trị viên cuối cùng'], 400);
+    }
+    $conn->prepare("UPDATE users SET is_active=0 WHERE user_id=?")->execute([(int)$u['user_id']]);
     jsonResponse(['status' => 'success']);
 }
 

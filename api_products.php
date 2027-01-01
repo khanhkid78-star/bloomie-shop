@@ -120,6 +120,19 @@ $listSql = "
     ".(isset($prodCols['is_featured']) ? "ORDER BY p.is_featured DESC, p.product_id ASC" : "ORDER BY p.product_id ASC")."
 ";
 
+function categoryIdByKey(PDO $conn, string $key): int {
+    $key = trim($key);
+    if ($key === '') return 0;
+    if (ctype_digit($key)) {
+        $s = $conn->prepare("SELECT category_id FROM categories WHERE category_id = ?");
+        $s->execute([(int)$key]);
+    } else {
+        $s = $conn->prepare("SELECT category_id FROM categories WHERE slug = ?");
+        $s->execute([$key]);
+    }
+    return (int)($s->fetchColumn() ?: 0);
+}
+
 $action = $_GET['action'] ?? 'list';
 
 try {
@@ -234,6 +247,103 @@ try {
             if ($id < 1 || $stock < 0) jsonResponse(['status' => 'error', 'message' => 'Tồn kho không hợp lệ'], 400);
             $conn->prepare("UPDATE products SET stock = ? WHERE product_id = ?")->execute([$stock, $id]);
             jsonResponse(['status' => 'success']);
+            break;
+        
+        case 'save_product':
+            $body = getJsonBody();
+            $id = (int)($body['product_id'] ?? 0);
+            $name = trim($body['name'] ?? '');
+            $price = (float)($body['price'] ?? 0);
+            $stock = max(0, (int)($body['stock'] ?? 0));
+            $image = trim($body['image_url'] ?? '');
+            $desc = trim($body['description'] ?? '');
+            $catId = categoryIdByKey($conn, (string)($body['category'] ?? ''));
+            if ($name === '' || $price < 1000) {
+                jsonResponse(['status' => 'error', 'message' => 'Tên hoặc giá chưa hợp lệ'], 400);
+            }
+            if ($catId < 1) {
+                jsonResponse(['status' => 'error', 'message' => 'Danh mục không tồn tại'], 400);
+            }
+            if ($id > 0) {
+                $conn->prepare("UPDATE products SET product_name=?, category_id=?, price=?, stock=?, image_url=?, alt_text=?, description=?, is_active=1 WHERE product_id=?")
+                    ->execute([$name, $catId, $price, $stock, $image !== '' ? $image : null, $name, $desc, $id]);
+            } else {
+                $slug = slugifyName($name);
+                if ($slug === '') $slug = 'sp';
+                $slug .= '-' . time();
+                $conn->prepare("INSERT INTO products (product_name, slug, category_id, price, old_price, stock, image_url, alt_text, description, is_active) VALUES (?,?,?,?,?,?,?,?,?,1)")
+                    ->execute([$name, $slug, $catId, $price, round($price * 1.2, 2), $stock, $image !== '' ? $image : null, $name, $desc]);
+                $id = (int)$conn->lastInsertId();
+            }
+            if (tableExists($conn, 'product_tags')) {
+                $conn->prepare("DELETE FROM product_tags WHERE product_id=?")->execute([$id]);
+                $conn->prepare("INSERT INTO product_tags (product_id, category_id) VALUES (?,?)")->execute([$id, $catId]);
+            }
+            jsonResponse(['status' => 'success', 'product_id' => $id]);
+            break;
+
+        case 'delete_product':
+            $id = (int)(getJsonBody()['product_id'] ?? 0);
+            if ($id < 1) jsonResponse(['status' => 'error', 'message' => 'Thiếu mã sản phẩm'], 400);
+            $conn->prepare("UPDATE products SET is_active = 0 WHERE product_id = ?")->execute([$id]);
+            jsonResponse(['status' => 'success']);
+            break;
+
+        case 'save_category':
+            $body = getJsonBody();
+            $old = trim($body['old_slug'] ?? '');
+            $name = trim($body['name'] ?? '');
+            $desc = trim($body['description'] ?? '');
+            if ($name === '') jsonResponse(['status' => 'error', 'message' => 'Nhập tên danh mục'], 400);
+            if ($old !== '') {
+                $conn->prepare("UPDATE categories SET category_name=?, description=?, is_active=1 WHERE slug=?")
+                    ->execute([$name, $desc, $old]);
+                jsonResponse(['status' => 'success']);
+            }
+            $slug = slugifyName($name);
+            if ($slug === '') $slug = 'cat' . time();
+            $dup = $conn->prepare("SELECT category_id FROM categories WHERE slug=?");
+            $dup->execute([$slug]);
+            if ($dup->fetch()) jsonResponse(['status' => 'error', 'message' => 'Danh mục này đã tồn tại'], 409);
+            $conn->prepare("INSERT INTO categories (slug, category_name, description, is_active) VALUES (?,?,?,1)")
+                ->execute([$slug, $name, $desc]);
+            jsonResponse(['status' => 'success', 'id' => $slug]);
+            break;
+
+        case 'delete_category':
+            $slug = trim(getJsonBody()['slug'] ?? '');
+            $catId = categoryIdByKey($conn, $slug);
+            if ($catId < 1) jsonResponse(['status' => 'error', 'message' => 'Không tìm thấy danh mục'], 404);
+            $used = $conn->prepare("SELECT COUNT(*) FROM products WHERE category_id=? AND (is_active=1 OR is_active IS NULL)");
+            $used->execute([$catId]);
+            if ((int)$used->fetchColumn() > 0) {
+                jsonResponse(['status' => 'error', 'message' => 'Danh mục còn sản phẩm, hãy chuyển hoặc ẩn sản phẩm trước'], 400);
+            }
+            $conn->prepare("UPDATE categories SET is_active=0 WHERE category_id=?")->execute([$catId]);
+            jsonResponse(['status' => 'success']);
+            break;
+
+        case 'favs':
+            $uid = (int)($_GET['user_id'] ?? 0);
+            if ($uid < 1) jsonResponse(['status' => 'success', 'data' => []]);
+            $st = $conn->prepare("SELECT product_id FROM favorites WHERE user_id=?");
+            $st->execute([$uid]);
+            jsonResponse(['status' => 'success', 'data' => array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN))]);
+            break;
+
+        case 'fav_toggle':
+            $body = getJsonBody();
+            $uid = (int)($body['user_id'] ?? 0);
+            $pid = (int)($body['product_id'] ?? 0);
+            if ($uid < 1 || $pid < 1) jsonResponse(['status' => 'error', 'message' => 'Thiếu dữ liệu'], 400);
+            $has = $conn->prepare("SELECT 1 FROM favorites WHERE user_id=? AND product_id=?");
+            $has->execute([$uid, $pid]);
+            if ($has->fetch()) {
+                $conn->prepare("DELETE FROM favorites WHERE user_id=? AND product_id=?")->execute([$uid, $pid]);
+                jsonResponse(['status' => 'success', 'on' => false]);
+            }
+            $conn->prepare("INSERT INTO favorites (user_id, product_id) VALUES (?,?)")->execute([$uid, $pid]);
+            jsonResponse(['status' => 'success', 'on' => true]);
             break;
 
         default:
