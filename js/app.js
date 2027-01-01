@@ -449,7 +449,6 @@
                         <li><a class="n" href="#/admin/categories" data-nav="admin-categories">Danh mục</a></li>
                         <li><a class="n" href="#/admin/users" data-nav="admin-users">Người dùng</a></li>
                         <li><a class="n" href="#/admin/orders" data-nav="admin-orders">Đơn hàng</a></li>
-                        <li><a class="n" href="#/tai-khoan" data-nav="tai-khoan">Tài khoản</a></li>
                         
                     </ul>
                 </div>`;
@@ -1799,51 +1798,172 @@
     function vAdminUsers() {
         const db = staffUsers || [];
         return page(`
-            <div style="margin:16px 0">
-                <span class="role-pill">Quản trị viên</span>
-                <h1 class="page-t" style="margin:6px 0 0">Quản lý Người dùng &amp; Phân quyền</h1>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0">
+                <div>
+                    <span class="role-pill">Quản trị viên</span>
+                    <h1 class="page-t" style="margin:6px 0 0">Quản lý người dùng</h1>
+                </div>
+                <button class="btn" type="button" data-user-new>Thêm người dùng</button>
             </div>
             <div class="tbl-wrap">
                 <table class="tbl">
-                    <tr><th>Họ tên</th><th>Email</th><th>SĐT</th><th>Vai trò (Role)</th><th>Thao tác</th></tr>
+                    <tr><th>Họ tên</th><th>Email</th><th>SĐT</th><th>Vai trò</th><th>Mật khẩu</th></tr>
                     ${db.map(u => `
-                        <tr>
+                        <tr data-admin-user="${esc(u.email)}" style="cursor:pointer">
                             <td><b>${esc(u.full_name || u.name || '')}</b></td>
                             <td>${esc(u.email)}</td>
                             <td>${esc(u.phone || '—')}</td>
-                            <td>
-                                <select data-user-role="${esc(u.email)}">
-                                    <option value="customer" ${(u.role || 'customer') === 'customer' ? 'selected' : ''}>Customer (Khách hàng)</option>
-                                    <option value="clerk" ${u.role === 'clerk' ? 'selected' : ''}>Clerk (Nhân viên)</option>
-                                    <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Admin (Quản trị viên)</option>
-                                </select>
-                            </td>
-                            <td style="white-space:nowrap">
-                                <button class="btn btn-sm" data-save-role="${esc(u.email)}">Lưu quyền</button>
-                            </td>
+                            <td>${esc(u.role || '')}</td>
+                            <td><small style="word-break:break-all">${(u.role === 'clerk' || u.role === 'admin') ? esc(u.password_plain || 'Chưa lưu, hãy đặt lại') : '—'}</small></td>
                         </tr>`).join('') || '<tr><td colspan="5" style="text-align:center;padding:24px">Chưa có tài khoản.</td></tr>'}
                 </table>
             </div>`);
     }
 
-    function vAdminOrders() {
-        const list = staffOrders || [];
+    function openUserForm(u) {
+        const creating = !u;
+        let box = document.getElementById('userPop');
+        if (!box) {
+            box = document.createElement('div');
+            box.id = 'userPop';
+            box.className = 'img-preview';
+            document.body.appendChild(box);
+        }
+        const role = u ? (u.role || 'customer') : 'clerk';
+        const roleOpts = creating
+            ? `<option value="clerk" selected>Nhân viên</option><option value="admin">Quản trị viên</option>`
+            : [['customer', 'Khách hàng'], ['clerk', 'Nhân viên'], ['admin', 'Quản trị viên']]
+                .map(([v, n]) => `<option value="${v}" ${role === v ? 'selected' : ''}>${n}</option>`).join('');
+        box.innerHTML = `
+            <form class="user-card" data-user-form novalidate>
+                <h2>${creating ? 'Thêm người dùng' : 'Sửa người dùng'}</h2>
+                <p>${creating ? 'Tạo tài khoản nhân viên hoặc quản trị. Khách hàng vẫn tự đăng ký.' : 'Sửa thông tin. Để trống mật khẩu nếu không đổi.'}</p>
+                <input type="hidden" name="mode" value="${creating ? 'create' : 'edit'}">
+                <input type="hidden" name="old_email" value="${creating ? '' : esc(u.email)}">
+                <div class="g2">
+                    ${fld('full_name', 'Họ và tên', { req: 1, val: creating ? '' : (u.full_name || u.name || '') })}
+                    ${fld('phone', 'Số điện thoại', { type: 'tel', val: creating ? '' : (u.phone || '') })}
+                    ${fld('email', 'Email đăng nhập', { req: 1, type: 'email', val: creating ? '' : u.email, full: 1 })}
+                    ${fld('address', 'Địa chỉ', { val: creating ? '' : (u.address || ''), full: 1 })}
+                    <div class="fld">
+                        <label for="role">Vai trò${creating ? ' *' : ''}</label>
+                        <select id="role" name="role">${roleOpts}</select>
+                        <span class="err"></span>
+                    </div>
+                    ${fld('password', creating ? 'Mật khẩu' : 'Mật khẩu mới', {
+                        req: creating ? 1 : 0,
+                        type: 'password',
+                        attr: `autocomplete="new-password" placeholder="${creating ? 'Ít nhất 6 ký tự' : 'Để trống nếu không đổi'}"`
+                    })}
+                </div>
+                ${!creating && (u.role === 'clerk' || u.role === 'admin')
+                    ? `<p class="hint" style="word-break:break-all">Mật khẩu đang lưu: ${esc(u.password || '')}</p>`
+                    : ''}
+                <div class="buy" style="margin-top:4px">
+                    <button class="btn o" type="button" data-user-close>Đóng</button>
+                    <button class="btn" type="submit">Lưu</button>
+                </div>
+            </form>`;
+        box.classList.add('on');
+    }
+
+    function closeUserForm() {
+        const box = document.getElementById('userPop');
+        if (box) box.classList.remove('on');
+    }
+
+    function vAdminOrders(q = {}) {
+        const keyword = (q.id || '').trim().toLowerCase();
+        const sort = q.sort || '';
+        const range = q.range || '';
+        const days = Number(range) || 0;
+        const step = q.step || '';
+        const payf = q.payf || '';
+        const list = filterOrders(staffOrders || [], q);
+        const hasFilter = !!(keyword || sort || days || step || payf);
+
         return page(`
             <div style="margin:16px 0">
                 <span class="role-pill">Quản trị viên</span>
-                <h1 class="page-t" style="margin:6px 0 0">Quản lý Toàn bộ Đơn hàng</h1>
+                <h1 class="page-t" style="margin:6px 0 0">Quản lý toàn bộ đơn hàng</h1>
+            </div>
+            <div class="box">
+                <form class="track-find" data-form="admin-find" novalidate>
+                    <div class="f" style="margin:0;flex:1;min-width:200px">
+                        <label for="aoid">Tìm đơn</label>
+                        <input id="aoid" name="oid" type="search" placeholder="Mã đơn, tên hoặc số tiền" value="${esc(q.id || '')}">
+                    </div>
+                    <div class="f" style="margin:0;min-width:150px">
+                        <label for="asortPrice">Giá</label>
+                        <select id="asortPrice" name="sort">
+                            <option value="" ${sort === '' ? 'selected' : ''}>Mặc định</option>
+                            <option value="price-asc" ${sort === 'price-asc' ? 'selected' : ''}>Giá tăng dần</option>
+                            <option value="price-desc" ${sort === 'price-desc' ? 'selected' : ''}>Giá giảm dần</option>
+                        </select>
+                    </div>
+                    <div class="f" style="margin:0;min-width:160px">
+                        <label for="adateRange">Thời gian đặt</label>
+                        <select id="adateRange" name="range">
+                            <option value="" ${days === 0 ? 'selected' : ''}>Tất cả</option>
+                            <option value="7" ${range === '7' ? 'selected' : ''}>7 ngày</option>
+                            <option value="30" ${range === '30' ? 'selected' : ''}>30 ngày</option>
+                            <option value="90" ${range === '90' ? 'selected' : ''}>90 ngày</option>
+                        </select>
+                    </div>
+                    <div class="f" style="margin:0;min-width:150px">
+                        <label for="astepSel">Tiến độ</label>
+                        <select id="astepSel" name="step">
+                            <option value="" ${step === '' ? 'selected' : ''}>Tất cả</option>
+                            <option value="Pending" ${step === 'Pending' ? 'selected' : ''}>Chờ xử lý</option>
+                            <option value="Processing" ${step === 'Processing' ? 'selected' : ''}>Đang cắm hoa</option>
+                            <option value="Shipping" ${step === 'Shipping' ? 'selected' : ''}>Đang giao</option>
+                            <option value="Completed" ${step === 'Completed' ? 'selected' : ''}>Hoàn tất</option>
+                            <option value="Cancelled" ${step === 'Cancelled' ? 'selected' : ''}>Đã hủy</option>
+                        </select>
+                    </div>
+                    <div class="f" style="margin:0;min-width:170px">
+                        <label for="apayfSel">Xác nhận TT</label>
+                        <select id="apayfSel" name="payf">
+                            <option value="" ${payf === '' ? 'selected' : ''}>Tất cả</option>
+                            <option value="no" ${payf === 'no' ? 'selected' : ''}>Chưa xác nhận</option>
+                            <option value="yes" ${payf === 'yes' ? 'selected' : ''}>Đã xác nhận</option>
+                        </select>
+                    </div>
+                    <button class="btn" type="submit">Tìm đơn</button>
+                    ${hasFilter ? `<a class="btn o" href="#/admin/orders">Xóa lọc</a>` : ''}
+                </form>
             </div>
             <div class="tbl-wrap">
                 <table class="tbl">
-                    <tr><th>Mã đơn</th><th>Khách hàng</th><th>Sản phẩm</th><th>Tổng tiền</th><th>Trạng thái</th><th>Can thiệp</th></tr>
+                    <tr>
+                        <th>Mã đơn</th>
+                        <th>Khách nhận &amp; Giao hàng</th>
+                        <th>Chi tiết bó hoa cần gói</th>
+                        <th>Tổng tiền</th>
+                        <th>Trạng thái</th>
+                        <th>Cập nhật tiến độ</th>
+                    </tr>
                     ${list.length ? list.map(o => {
                         const curSt = o.cancelled ? 'Cancelled' : (o.status || 'Pending');
+                        const [stTxt, stCls] = statusOf(o);
                         return `
-                        <tr>
+                        <tr ${o.pay === 'bank' ? `data-clerk-order="${esc(o.id)}" style="cursor:pointer"` : ''}>
                             <td><b>${esc(o.id)}</b><br><small class="hint">${dt(o.created)}</small></td>
-                            <td><b>${esc(o.name)}</b><br><small>${esc(o.phone)} · ${esc(o.address)}</small></td>
-                            <td>${o.items.map(i => `<div>• ${esc(i.name)} × ${i.q}</div>`).join('')}</td>
+                            <td>
+                                <b>${esc(o.name)}</b> - ${esc(o.phone)}<br>
+                                <small>${esc(o.address)}</small><br>
+                                <small class="ok">Giao: ${fdate(o.date)} (${o.express ? 'Nhanh 2-4h' : o.slot})</small><br>
+                                <small>${esc(PAYS[o.pay] || o.pay || '')}</small>
+                                ${o.msg ? `<div class="ord-detail-box"><b>Thiệp:</b> ${esc(o.msg)}</div>` : ''}
+                            </td>
+                            <td>
+                                ${o.items.map(i => `<div>• <b>${esc(i.name)}</b> (Cỡ ${SIZES[i.size]?.n || i.size}) × <b>${i.q}</b></div>`).join('')}
+                            </td>
                             <td><b style="color:var(--price)">${money(o.totals.total)}</b></td>
+                            <td>
+                                <span class="st ${stCls}">${stTxt}</span>
+                                ${o.pay === 'bank' ? `<br><span class="st ${o.paid ? 'ok2' : 'no'}" style="margin-top:6px">${o.paid ? 'Đã xác nhận TT' : 'Chưa xác nhận TT'}</span>` : ''}
+                            </td>
                             <td>
                                 <select data-order-status="${esc(o.id)}">
                                     <option value="Pending" ${curSt === 'Pending' ? 'selected' : ''}>Chờ xử lý</option>
@@ -1853,9 +1973,8 @@
                                     <option value="Cancelled" ${curSt === 'Cancelled' ? 'selected' : ''}>Đã hủy</option>
                                 </select>
                             </td>
-                            <td><button class="btn btn-sm btn-danger" data-del-order="${esc(o.id)}">Xóa đơn</button></td>
                         </tr>`;
-                    }).join('') : '<tr><td colspan="6" style="text-align:center;padding:24px">Chưa có đơn hàng nào.</td></tr>'}
+                    }).join('') : `<tr><td colspan="6" style="text-align:center;padding:24px">Không có đơn hàng nào ở trạng thái này.</td></tr>`}
                 </table>
             </div>`);
     }
@@ -2186,6 +2305,16 @@
                 .catch(() => toast('Không kết nối được server'));
             return;
         }
+
+        if (e.target.id === 'userPop' || c('[data-user-close]')) { closeUserForm(); return; }
+        if (c('[data-user-new]')) { openUserForm(null); return; }
+        if (el = c('[data-admin-user]')) {
+            const email = el.dataset.adminUser;
+            const u = (staffUsers || []).find(x => x.email === email);
+            if (u) openUserForm(u);
+            return;
+        }
+
         if (el = c('[data-clerk-order]')) {
             const tag = e.target.tagName;
             if (tag === 'SELECT' || tag === 'OPTION' || e.target.closest('select')) return;
@@ -2505,6 +2634,30 @@
     });
 
     document.addEventListener('submit', e => {
+        const userForm = e.target.closest('form[data-user-form]');
+        if (userForm) {
+            e.preventDefault();
+            const f = userForm.elements;
+            const mode = f.mode.value;
+            const body = {
+                old_email: f.old_email.value,
+                email: f.email.value.trim(),
+                full_name: f.full_name.value.trim(),
+                phone: f.phone.value.trim(),
+                address: f.address.value.trim(),
+                role: f.role.value,
+                password: f.password.value
+            };
+            const url = mode === 'create' ? 'api_admin.php?action=create_staff' : 'api_admin.php?action=save_user';
+            API.post(url, body).then(res => {
+                if (!res || res.status !== 'success') { toast((res && res.message) || 'Không lưu được'); return; }
+                staffUsers = null;
+                closeUserForm();
+                toast(mode === 'create' ? 'Đã thêm người dùng' : 'Đã lưu người dùng');
+                route();
+            }).catch(() => toast('Không kết nối được server'));
+            return;
+        }
         const form = e.target.closest('form[data-form]');
         if (!form) return;
         e.preventDefault();
@@ -2574,6 +2727,9 @@
                 })();
                 break;
             }
+
+            case undefined: break;
+
             case 'contact': {
                 if (!validate(form, { cname: rLen(2, 'Vui lòng nhập họ tên'), cmail: rMail, cmsg: rLen(5, 'Vui lòng nhập nội dung') })) return;
                 form.reset();
@@ -2609,6 +2765,20 @@
                 if (f.payf && f.payf.value) u.set('payf', f.payf.value);
                 const qs = u.toString();
                 location.hash = '#/clerk/orders' + (qs ? '?' + qs : '');
+                break;
+            }
+
+            case 'admin-find': {
+                const f = form.elements;
+                const u = new URLSearchParams();
+                const id = (f.oid.value || '').trim();
+                if (id) u.set('id', id);
+                if (f.sort && f.sort.value) u.set('sort', f.sort.value);
+                if (f.range && f.range.value) u.set('range', f.range.value);
+                if (f.step && f.step.value) u.set('step', f.step.value);
+                if (f.payf && f.payf.value) u.set('payf', f.payf.value);
+                const qs = u.toString();
+                location.hash = '#/admin/orders' + (qs ? '?' + qs : '');
                 break;
             }
 

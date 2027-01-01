@@ -3549,3 +3549,46 @@ body.role-staff .acts {
 @keyframes ratePop {
     50% { transform: scale(1.35); }
 }
+
+#userPop.img-preview {
+    padding: 16px;
+}
+#userPop .user-card {
+    width: min(520px, 100%);
+    max-height: calc(100vh - 32px);
+    overflow: auto;
+    margin: 0;
+    background: var(--surface);
+    border-radius: 16px;
+    padding: 22px;
+    box-shadow: 0 20px 50px var(--shadow);
+}
+#userPop .user-card h2 {
+    margin: 0 0 4px;
+    font-family: var(--font-display);
+    font-size: 24px;
+    font-weight: 600;
+}
+#userPop .user-card > p {
+    margin: 0 0 14px;
+    color: var(--ink-2);
+    font-size: 13px;
+}
+#userPop .user-card select {
+    width: 100%;
+    font: inherit;
+    color: var(--ink);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    padding: 10px 12px;
+}
+#userPop .user-card select:focus {
+    outline: 2px solid var(--green-d);
+    outline-offset: 0;
+}
+@media (max-width: 620px) {
+    #userPop .g2 {
+        grid-template-columns: 1fr;
+    }
+}
