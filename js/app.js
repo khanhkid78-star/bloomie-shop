@@ -162,6 +162,150 @@
     let staffOrders = null;
     let staffUsers = null;
 
+    let remoteHit = null;
+    let liveTimer = null;
+    let liveToken = 0;
+
+    function takeRemote(kind, list, pick) {
+        if (!remoteHit || remoteHit.kind !== kind) return list || [];
+        return (list || []).filter(item => remoteHit.ids.has(String(pick(item))));
+    }
+
+    function pageKind(seg) {
+        if (!seg || !seg[0]) return '';
+        if (seg[0] === 'san-pham') return 'products';
+        if (seg[0] === 'theo-doi-don') return 'orders';
+        if (seg[0] === 'clerk' && seg[1] === 'products') return 'products';
+        if (seg[0] === 'clerk' && seg[1] === 'orders') return 'orders';
+        if (seg[0] === 'admin' && seg[1] === 'products') return 'products';
+        if (seg[0] === 'admin' && seg[1] === 'categories') return 'categories';
+        if (seg[0] === 'admin' && seg[1] === 'users') return 'users';
+        if (seg[0] === 'admin' && seg[1] === 'orders') return 'orders';
+        return '';
+    }
+
+    function liveHash(hash) {
+        const el = document.activeElement;
+        const form = el && el.closest && el.closest('form.track-find');
+        const focusId = el && el.id;
+        const isField = el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
+        const pos = isField && typeof el.selectionStart === 'number' ? el.selectionStart : null;
+        const raw = isField ? el.value : null;
+        if (form) document.body.appendChild(form);
+        const y = window.scrollY;
+        route._silent = true;
+        if (location.hash !== hash) location.hash = hash;
+        route._silent = false;
+        route({ keepScroll: true, scrollY: y });
+        if (form) {
+            const fresh = document.querySelector('#view form.track-find');
+            if (fresh) {
+                const oldClear = form.querySelector('a.btn.o');
+                const newClear = fresh.querySelector('a.btn.o');
+                if (newClear && !oldClear) form.appendChild(newClear);
+                if (!newClear && oldClear) oldClear.remove();
+                fresh.replaceWith(form);
+            }
+            if (isField && raw != null && el.value !== raw) el.value = raw;
+            if (isField && document.activeElement !== el) {
+                el.focus();
+                if (pos != null) {
+                    const n = Math.min(pos, el.value.length);
+                    try { el.setSelectionRange(n, n); } catch (e) {}
+                }
+            }
+            return;
+        }
+        if (!focusId) return;
+        const again = document.getElementById(focusId);
+        if (!again) return;
+        if (again === el) return;
+        if (raw != null && again.value !== raw) again.value = raw;
+        again.focus();
+        if (pos != null) {
+            const n = Math.min(pos, again.value.length);
+            try { again.setSelectionRange(n, n); } catch (e) {}
+        }
+    }
+
+    function runLiveSearch(el) {
+        if (!window.jQuery) return;
+        if (el.id === 'q') {
+            if (S.user && (S.user.role === 'clerk' || S.user.role === 'admin')) return;
+            const keyword = el.value.trim();
+            const hash = '#/san-pham' + (keyword ? '?q=' + encodeURIComponent(keyword) : '');
+            const stillTyping = () => el.isConnected && String(el.value || '').trim() === keyword;
+            if (!keyword) { remoteHit = null; liveHash(hash); return; }
+            const token = ++liveToken;
+            jQuery.ajax({
+                url: 'api_search.php',
+                method: 'GET',
+                dataType: 'json',
+                data: { action: 'products', q: keyword }
+            }).done(res => {
+                if (token !== liveToken || !stillTyping() || !res || res.status !== 'success') return;
+                remoteHit = { kind: 'products', ids: new Set((res.ids || []).map(String)) };
+                liveHash(hash);
+            }).fail(() => {
+                if (token !== liveToken || !stillTyping()) return;
+                remoteHit = null;
+                liveHash(hash);
+            });
+            return;
+        }
+
+        const form = el.closest('form[data-form]');
+        if (!form) return;
+        const base = {
+            'track-find': '#/theo-doi-don',
+            'clerk-find': '#/clerk/orders',
+            'admin-find': '#/admin/orders',
+            'clerk-stock': '#/clerk/products',
+            'admin-prod-find': '#/admin/products',
+            'admin-cat-find': '#/admin/categories',
+            'admin-user-find': '#/admin/users'
+        }[form.dataset.form];
+        const action = {
+            'track-find': 'orders', 'clerk-find': 'orders', 'admin-find': 'orders',
+            'clerk-stock': 'products', 'admin-prod-find': 'products',
+            'admin-cat-find': 'categories', 'admin-user-find': 'users'
+        }[form.dataset.form];
+        if (!base) return;
+
+        const f = form.elements;
+        const keyword = String((f.q && f.q.value) || (f.oid && f.oid.value) || '').trim();
+        const field = (f.q && document.activeElement === f.q) ? f.q : ((f.oid && document.activeElement === f.oid) ? f.oid : null);
+        const stillTyping = () => !field || (field.isConnected && String(field.value || '').trim() === keyword);
+        const isOrder = action === 'orders';
+        const u = new URLSearchParams();
+        if (keyword) u.set(isOrder ? 'id' : 'q', keyword);
+        ['cat', 'stock', 'sort', 'role', 'range', 'step', 'payf'].forEach(k => {
+            if (f[k] && String(f[k].value || '').trim()) u.set(k, String(f[k].value).trim());
+        });
+        const qs = u.toString();
+        const hash = base + (qs ? '?' + qs : '');
+        if (!keyword && !u.get('cat') && !u.get('stock') && !u.get('role')) {
+            remoteHit = null;
+            liveHash(hash);
+            return;
+        }
+        const token = ++liveToken;
+        jQuery.ajax({
+            url: 'api_search.php',
+            method: 'GET',
+            dataType: 'json',
+            data: { action, q: keyword, cat: u.get('cat') || '', stock: u.get('stock') || '', role: u.get('role') || '' }
+        }).done(res => {
+            if (token !== liveToken || !stillTyping() || !res || res.status !== 'success') return;
+            remoteHit = { kind: action, ids: new Set((res.ids || []).map(String)) };
+            liveHash(hash);
+        }).fail(() => {
+            if (token !== liveToken || !stillTyping()) return;
+            remoteHit = null;
+            liveHash(hash);
+        });
+    }
+
     async function refreshStaffOrders() {
         const res = await API.get('api_orders.php?action=all');
         staffOrders = (res.data || []).map(normalizeDbOrder);
@@ -767,7 +911,7 @@
             sort = q.sort || '',
             kw = (q.q || '').trim();
 
-        let l = prods.filter(p =>
+        let l = takeRemote('products', prods, p => p.id).filter(p =>
             (!tag || productTags(p).includes(tag)) &&
             priceOk(p, price) &&
             (!kw || norm(p.name + ' ' + productTags(p).map(t => cats[t] || '').join(' ')).includes(norm(kw)))
@@ -1077,6 +1221,7 @@
         : ['Chưa xác nhận', 'no'];
 
     function filterOrders(list, q) {
+        list = takeRemote('orders', list || [], o => o.id);
         const keyword = (q.id || '').trim().toLowerCase();
         const sort = q.sort || '';
         const range = q.range || '';
@@ -1111,6 +1256,7 @@
     }
 
     function filterProducts(list, q) {
+        list = takeRemote('products', list, p => p.id);
         const keyword = (q.q || '').trim().toLowerCase();
         const cat = q.cat || '';
         const stock = q.stock || '';
@@ -1139,7 +1285,7 @@
                 <form class="track-find" data-form="${formName}" novalidate>
                     <div class="f">
                         <label for="${formName}-q">Tìm kiếm</label>
-                        <input id="${formName}-q" name="q" type="search" placeholder="${placeholder}" value="${esc(q.q || '')}">
+                        <input id="${formName}-q" name="q" type="text" inputmode="search" enterkeyhint="search" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="${placeholder}" value="${esc(q.q || '')}">
                     </div>
                     ${fields.map(f => `
                         <div class="f">
@@ -1309,7 +1455,7 @@
                 <form class="track-find" data-form="track-find" novalidate>
                     <div class="f" style="margin:0;flex:1;min-width:200px">
                         <label for="oid">Tìm đơn</label>
-                        <input id="oid" name="oid" type="search" placeholder="Mã đơn, tên hoặc số tiền" value="${esc(q.id || '')}">
+                        <input id="oid" name="oid" type="text" inputmode="search" enterkeyhint="search" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Mã đơn, tên hoặc số tiền" value="${esc(q.id || '')}">
                     </div>
                     <div class="f" style="margin:0;min-width:150px">
                         <label for="sortPrice">Giá</label>
@@ -1349,8 +1495,10 @@
                         </select>
                     </div>
 
-                    <button class="btn" type="submit">Tìm đơn</button>
-                    ${hasFilter ? `<a class="btn o" href="#/theo-doi-don">Xóa lọc</a>` : ''}
+                    <div class="find-actions">
+                        <button class="btn" type="submit">Tìm đơn</button>
+                        ${hasFilter ? `<a class="btn o" href="#/theo-doi-don">Xóa lọc</a>` : ''}
+                    </div>
                 </form>
             </div>
             <div class="box">
@@ -1602,7 +1750,7 @@
                 <form class="track-find" data-form="clerk-find" novalidate>
                     <div class="f" style="margin:0;flex:1;min-width:200px">
                         <label for="oid">Tìm đơn</label>
-                        <input id="oid" name="oid" type="search" placeholder="Mã đơn, tên hoặc số tiền" value="${esc(q.id || '')}">
+                        <input id="oid" name="oid" type="text" inputmode="search" enterkeyhint="search" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Mã đơn, tên hoặc số tiền" value="${esc(q.id || '')}">
                     </div>
                     <div class="f" style="margin:0;min-width:150px">
                         <label for="sortPrice">Giá</label>
@@ -1840,7 +1988,7 @@
     function vAdminCategories(q = {}) {
         const keyword = (q.q || '').trim().toLowerCase();
         const sort = q.sort || '';
-        let cats = getCategories().filter(c => matchKeyword(keyword, [c.id, c.name, c.desc]));
+        let cats = takeRemote('categories', getCategories(), c => c.id).filter(c => matchKeyword(keyword, [c.id, c.name, c.desc]));
         if (sort === 'name-desc') cats = cats.slice().sort((a, b) => String(b.name).localeCompare(String(a.name), 'vi'));
         else if (sort === 'name-asc') cats = cats.slice().sort((a, b) => String(a.name).localeCompare(String(b.name), 'vi'));
         const editing = editCatId ? getCategories().find(c => c.id === editCatId) : null;
@@ -1886,7 +2034,7 @@
     function vAdminUsers(q = {}) {
         const keyword = (q.q || '').trim().toLowerCase();
         const role = q.role || '';
-        const db = (staffUsers || []).filter(u => {
+        const db = takeRemote('users', staffUsers || [], u => u.email).filter(u => {
             if (role && u.role !== role) return false;
             return matchKeyword(keyword, [u.full_name || u.name, u.email, u.phone]);
         });
@@ -1987,7 +2135,7 @@
                 <form class="track-find" data-form="admin-find" novalidate>
                     <div class="f" style="margin:0;flex:1;min-width:200px">
                         <label for="aoid">Tìm đơn</label>
-                        <input id="aoid" name="oid" type="search" placeholder="Mã đơn, tên hoặc số tiền" value="${esc(q.id || '')}">
+                        <input id="aoid" name="oid" type="text" inputmode="search" enterkeyhint="search" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Mã đơn, tên hoặc số tiền" value="${esc(q.id || '')}">
                     </div>
                     <div class="f" style="margin:0;min-width:150px">
                         <label for="asortPrice">Giá</label>
@@ -2124,6 +2272,43 @@
         if (box) box.classList.remove('on');
     }
 
+    function paintView(html) {
+        const view = $('#view');
+        const active = document.activeElement;
+        const form = active && active.closest && active.closest('form.track-find');
+        const box = form && view.contains(form) ? (form.closest('.box') || form) : null;
+        if (!box) {
+            view.innerHTML = html;
+            return;
+        }
+        const shell = document.createElement('div');
+        shell.innerHTML = html;
+        const freshForm = shell.querySelector('form.track-find');
+        const freshBox = freshForm && freshForm.closest('.box');
+        if (!freshForm || freshForm.dataset.form !== form.dataset.form || !freshBox) {
+            view.innerHTML = html;
+            return;
+        }
+        const pos = (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA') ? active.selectionStart : null;
+        const newClear = freshForm.querySelector('a.btn.o');
+        const oldClear = form.querySelector('a.btn.o');
+        if (newClear && !oldClear) form.appendChild(newClear);
+        if (!newClear && oldClear) oldClear.remove();
+        const marker = document.createComment('bloomie-form');
+        freshBox.replaceWith(marker);
+        view.appendChild(shell);
+        marker.replaceWith(box);
+        [...view.childNodes].forEach(n => { if (n !== shell) n.remove(); });
+        const kids = [...shell.childNodes];
+        shell.replaceWith(...kids);
+        if (document.activeElement !== active && form.contains(active)) {
+            active.focus({ preventScroll: true });
+            if (typeof pos === 'number') {
+                try { active.setSelectionRange(pos, pos); } catch (e) {}
+            }
+        }
+    }
+
     /* ---------- router ---------- */
     function route(opts) {
         clearInterval(heroT);
@@ -2137,6 +2322,9 @@
             [path, qs] = raw.split('?'),
             q = Object.fromEntries(new URLSearchParams(qs || '')),
             seg = path.split('/').filter(Boolean);
+
+        const kindNow = pageKind(seg);
+        if (remoteHit && remoteHit.kind !== kindNow) remoteHit = null;
 
         const isClerk = path.startsWith('/clerk');
         const isAdmin = path.startsWith('/admin');
@@ -2174,7 +2362,7 @@
                 html = vList(q);
                 title = 'Sản phẩm | Bloomie';
                 nav = 'san-pham';
-                if ($('#q')) $('#q').value = q.q || '';
+                if ($('#q') && document.activeElement !== $('#q')) $('#q').value = q.q || '';
                 break;
             case 'hoa': {
                 const p = byId(seg[1]);
@@ -2232,9 +2420,9 @@
                 html = vNotFound();
         }
 
-        if (seg[0] !== 'san-pham' && $('#q')) $('#q').value = '';
+        if (seg[0] !== 'san-pham' && $('#q') && document.activeElement !== $('#q')) $('#q').value = '';
 
-        $('#view').innerHTML = html;
+        paintView(html);
         document.title = title;
 
         $$('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === nav));
@@ -2270,7 +2458,10 @@
         }
     }
 
-    window.addEventListener('hashchange', route);
+    window.addEventListener('hashchange', () => {
+        if (route._silent) return;
+        route();
+    });
 
     /* ---------- sự kiện ---------- */
     $('#searchForm').onsubmit = e => {
@@ -2383,6 +2574,13 @@
 
     document.addEventListener('click', e => {
         const t = e.target, c = s => t.closest(s);
+        const clearBtn = t.closest && t.closest('form.track-find a.btn.o');
+        if (clearBtn) {
+            const form = clearBtn.closest('form');
+            form.querySelectorAll('input[name="q"], input[name="oid"]').forEach(i => { i.value = ''; });
+            form.querySelectorAll('select').forEach(s => { s.value = ''; });
+            remoteHit = null;
+        }
         let el;
 
         if (e.target.id === 'clerkPay') { closeClerkPay(); return; }
@@ -2977,6 +3175,29 @@
             }
         }
     });
+
+    if (window.jQuery) {
+        const box = '#q, .track-find input[name="q"], .track-find input[name="oid"]';
+        jQuery(document).on('compositionstart', box, function () {
+            this._composing = true;
+            clearTimeout(liveTimer);
+        });
+        jQuery(document).on('compositionend', box, function () {
+            this._composing = false;
+            const el = this;
+            clearTimeout(liveTimer);
+            liveTimer = setTimeout(() => runLiveSearch(el), 280);
+        });
+        jQuery(document).on('input', box, function (e) {
+            if (this._composing || (e.originalEvent && e.originalEvent.isComposing)) return;
+            const el = this;
+            clearTimeout(liveTimer);
+            liveTimer = setTimeout(() => runLiveSearch(el), 280);
+        });
+        jQuery(document).on('change', '.track-find select', function () {
+            runLiveSearch(this);
+        });
+    }
 
     /* ---------- khởi động ---------- */
     // Load products + categories từ backend trước, rồi mới render

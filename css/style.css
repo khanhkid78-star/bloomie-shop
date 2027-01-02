@@ -3369,6 +3369,21 @@ body.role-staff .acts {
     outline-offset: 0;
 }
 
+.track-find[data-form="track-find"] .find-actions {
+    flex: 1 0 100%;
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+}
+.track-find[data-form="track-find"] .find-actions > .btn {
+    width: auto;
+    flex: 0 0 auto;
+}
+
 .ord-track {
     padding: 14px 0;
     border-bottom: 1px solid var(--line);
