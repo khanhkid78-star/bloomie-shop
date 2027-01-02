@@ -82,12 +82,34 @@ if ($action === 'by_user') {
     jsonResponse(['status' => 'success', 'data' => $orders]);
 }
 
+function ensureCancelStatus(PDO $conn) {
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    try {
+        $conn->exec("ALTER TABLE orders MODIFY status enum('pending','confirmed','preparing','shipping','delivered','cancelled','refunded','cancel_requested') DEFAULT 'pending'");
+    } catch (Throwable $e) {}
+}
+
+function restoreOrderStock(PDO $conn, $oid) {
+    $items = $conn->prepare("SELECT product_id, quantity FROM order_items WHERE order_id=?");
+    $items->execute([$oid]);
+    $back = $conn->prepare("UPDATE products SET stock = stock + ? WHERE product_id=?");
+    foreach ($items->fetchAll() as $it) {
+        if ($it['product_id']) $back->execute([(int)$it['quantity'], (int)$it['product_id']]);
+    }
+}
+
 if ($action === 'cancel' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    ensureCancelStatus($conn);
     $data = getJsonBody();
     $order = findOrderRow($conn, $data);
     if (!$order) jsonResponse(['status' => 'error', 'message' => 'Không tìm thấy đơn hàng'], 404);
 
     $st = $order['status'];
+    if ($st === 'cancel_requested') {
+        jsonResponse(['status' => 'error', 'message' => 'Đơn đang chờ xác nhận hủy'], 400);
+    }
     if (!in_array($st, ['pending', 'confirmed', 'preparing'], true)) {
         jsonResponse(['status' => 'error', 'message' => 'Đơn hàng không thể hủy'], 400);
     }
@@ -95,18 +117,27 @@ if ($action === 'cancel' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $reason = $data['reason'] ?? 'Khách hủy';
     $oid = (int)$order['order_id'];
 
-    $conn->prepare("UPDATE orders SET status='cancelled', cancelled_reason=? WHERE order_id=?")
+    $conn->prepare("UPDATE orders SET status='cancel_requested', cancelled_reason=? WHERE order_id=?")
          ->execute([$reason, $oid]);
-    $conn->prepare("INSERT INTO order_status_history (order_id, old_status, new_status, note) VALUES (?,?, 'cancelled', ?)")
+    $conn->prepare("INSERT INTO order_status_history (order_id, old_status, new_status, note) VALUES (?,?, 'cancel_requested', ?)")
          ->execute([$oid, $st, $reason]);
 
-    $items = $conn->prepare("SELECT product_id, quantity FROM order_items WHERE order_id=?");
-    $items->execute([$oid]);
-    $back = $conn->prepare("UPDATE products SET stock = stock + ? WHERE product_id=?");
-    foreach ($items->fetchAll() as $it) {
-        if ($it['product_id']) $back->execute([(int)$it['quantity'], (int)$it['product_id']]);
-    }
+    jsonResponse(['status' => 'success', 'message' => 'Đơn chuyển sang chờ hủy']);
+}
 
+if ($action === 'confirm_cancel' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    ensureCancelStatus($conn);
+    $data = getJsonBody();
+    $order = findOrderRow($conn, $data);
+    if (!$order) jsonResponse(['status' => 'error', 'message' => 'Không tìm thấy đơn hàng'], 404);
+    if ($order['status'] !== 'cancel_requested') {
+        jsonResponse(['status' => 'error', 'message' => 'Đơn không ở trạng thái chờ hủy'], 400);
+    }
+    $oid = (int)$order['order_id'];
+    $conn->prepare("UPDATE orders SET status='cancelled' WHERE order_id=?")->execute([$oid]);
+    $conn->prepare("INSERT INTO order_status_history (order_id, old_status, new_status, note) VALUES (?, 'cancel_requested', 'cancelled', 'Xác nhận hủy đơn')")
+         ->execute([$oid]);
+    restoreOrderStock($conn, $oid);
     jsonResponse(['status' => 'success', 'message' => 'Đã hủy đơn hàng']);
 }
 
@@ -186,8 +217,9 @@ if ($action === 'update_status' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $map = [
         'pending' => 'pending', 'confirmed' => 'confirmed', 'preparing' => 'preparing',
         'shipping' => 'shipping', 'delivered' => 'delivered', 'cancelled' => 'cancelled',
+        'cancel_requested' => 'cancel_requested',
         'Pending' => 'pending', 'Processing' => 'preparing', 'Shipping' => 'shipping',
-        'Completed' => 'delivered', 'Cancelled' => 'cancelled'
+        'Completed' => 'delivered', 'Cancelled' => 'cancelled', 'CancelRequested' => 'cancel_requested'
     ];
     $status = $map[$data['status'] ?? ''] ?? '';
     if ($orderId < 1 || $status === '') jsonResponse(['status' => 'error', 'message' => 'Trạng thái không hợp lệ'], 400);
@@ -196,6 +228,12 @@ if ($action === 'update_status' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $prev = $old->fetchColumn();
     if ($prev === false) jsonResponse(['status' => 'error', 'message' => 'Không tìm thấy đơn'], 404);
     $conn->prepare("UPDATE orders SET status = ? WHERE order_id = ?")->execute([$status, $orderId]);
+    if ($status === 'cancelled' && $prev !== 'cancelled' && $prev !== 'cancel_requested') {
+        restoreOrderStock($conn, $orderId);
+    }
+    if ($status === 'cancelled' && $prev === 'cancel_requested') {
+        restoreOrderStock($conn, $orderId);
+    }
     $conn->prepare("INSERT INTO order_status_history (order_id, old_status, new_status, note) VALUES (?,?,?,?)")
          ->execute([$orderId, $prev, $status, 'Cập nhật từ nhân viên']);
     jsonResponse(['status' => 'success']);

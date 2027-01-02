@@ -366,7 +366,9 @@
 
     const DB_STATUS = {
         pending: 'Pending', confirmed: 'Processing', preparing: 'Processing',
-        shipping: 'Shipping', delivered: 'Completed', cancelled: 'Cancelled', refunded: 'Cancelled'
+        shipping: 'Shipping', delivered: 'Completed',
+        cancel_requested: 'CancelRequested',
+        cancelled: 'Cancelled', refunded: 'Cancelled'
     };
 
     function normalizeDbOrder(o) {
@@ -1210,6 +1212,7 @@
         Processing: ['Đang cắm hoa', ''],
         Shipping: ['Đang giao', ''],
         Completed: ['Hoàn tất', 'ok2'],
+        CancelRequested: ['Chờ xác nhận hủy', 'no'],
         Cancelled: ['Đã hủy', 'no']
     };
 
@@ -1231,7 +1234,7 @@
         const now = Date.now();
         let filtered = (list || []).filter(o => {
             if (days > 0 && (now - (o.created || 0)) > days * 86400000) return false;
-            const st = o.cancelled ? 'Cancelled' : (o.status || 'Pending');
+            const st = o.status === 'CancelRequested' ? 'CancelRequested' : (o.cancelled ? 'Cancelled' : (o.status || 'Pending'));
             if (step && st !== step) return false;
             if (payf === 'yes' && !o.paid) return false;
             if (payf === 'no' && o.paid) return false;
@@ -1310,6 +1313,7 @@
     }
 
     const statusOf = o => {
+        if (o.status === 'CancelRequested') return ['Chờ xác nhận hủy', 'no'];
         if (o.cancelled || o.status === 'Cancelled') return ['Đã hủy', 'no'];
         if (o.status && STATUS_LABELS[o.status]) return STATUS_LABELS[o.status];
         return ['Chờ xử lý', ''];
@@ -1339,7 +1343,9 @@
                         <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center">
                             <h2 style="margin:0">Tiến độ</h2><span class="st ${cls}">${st}</span>
                         </div>
-                        ${o.cancelled || o.status === 'Cancelled'
+                            ${o.status === 'CancelRequested'
+                            ? `<p class="hint">Đơn đang chờ cửa hàng xác nhận hủy.</p>`
+                            : (o.cancelled || o.status === 'Cancelled')
                             ? `<p class="hint">Đơn hàng này đã được hủy.</p>`
                             : `<ol class="tl">${STEPS.map((s, i) => `<li class="${i <= curStep ? 'on' : ''}">${s}</li>`).join('')}</ol>`}
                     </div>
@@ -1370,7 +1376,7 @@
                     ${T.disc ? `<div class="sum"><span>Giảm giá</span><span>-${money(T.disc)}</span></div>` : ''}
                     <div class="sum"><span>Phí giao hàng</span><span>${T.ship + T.fast ? money(T.ship + T.fast) : 'Miễn phí'}</span></div>
                     <div class="sum t"><span>Tổng cộng</span><b>${money(T.total)}</b></div>
-                    ${!o.cancelled && o.status !== 'Cancelled' && curStep < 2 ? `<button class="btn o" style="width:100%;margin-top:12px" data-cancel="${o.id}">Hủy đơn hàng</button>` : ''}
+                    ${o.status !== 'CancelRequested' && !o.cancelled && o.status !== 'Cancelled' && curStep < 2 ? `<button class="btn o" style="width:100%;margin-top:12px" data-cancel="${o.id}">Hủy đơn hàng</button>` : ''}
                 </aside>
                 ${payBox(o)}
                 </div>
@@ -1483,6 +1489,7 @@
                             <option value="Processing" ${step === 'Processing' ? 'selected' : ''}>Đang cắm hoa</option>
                             <option value="Shipping" ${step === 'Shipping' ? 'selected' : ''}>Đang giao</option>
                             <option value="Completed" ${step === 'Completed' ? 'selected' : ''}>Hoàn tất</option>
+                            <option value="CancelRequested" ${step === 'CancelRequested' ? 'selected' : ''}>Chờ xác nhận hủy</option>
                             <option value="Cancelled" ${step === 'Cancelled' ? 'selected' : ''}>Đã hủy</option>
                         </select>
                     </div>
@@ -1521,7 +1528,9 @@
                                     <span class="st ${cls}">${st}</span>
                                 </span>
                             </div>
-                            ${o.cancelled || o.status === 'Cancelled'
+                                ${o.status === 'CancelRequested'
+                                ? `<p class="hint" style="margin:8px 0 0">Đơn đang chờ cửa hàng xác nhận hủy.</p>`
+                                : (o.cancelled || o.status === 'Cancelled')
                                 ? `<p class="hint" style="margin:8px 0 0">Đơn hàng này đã được hủy.</p>`
                                 : `<ol class="tl compact">${STEPS.map((s, i) => `<li class="${i <= curStep ? 'on' : ''}">${s}</li>`).join('')}</ol>`}
                             
@@ -1777,6 +1786,7 @@
                             <option value="Processing" ${step === 'Processing' ? 'selected' : ''}>Đang cắm hoa</option>
                             <option value="Shipping" ${step === 'Shipping' ? 'selected' : ''}>Đang giao</option>
                             <option value="Completed" ${step === 'Completed' ? 'selected' : ''}>Hoàn tất</option>
+                            <option value="CancelRequested" ${step === 'CancelRequested' ? 'selected' : ''}>Chờ xác nhận hủy</option>
                             <option value="Cancelled" ${step === 'Cancelled' ? 'selected' : ''}>Đã hủy</option>
                         </select>
                     </div>
@@ -1804,10 +1814,10 @@
                         <th>Cập nhật tiến độ</th>
                     </tr>
                     ${list.length ? list.map(o => {
-                        const curSt = o.cancelled ? 'Cancelled' : (o.status || 'Pending');
+                        const curSt = o.status === 'CancelRequested' ? 'CancelRequested' : (o.cancelled ? 'Cancelled' : (o.status || 'Pending'));
                         const [stTxt, stCls] = statusOf(o);
                         return `
-                        <tr ${o.pay === 'bank' ? `data-clerk-order="${esc(o.id)}" style="cursor:pointer"` : ''}>
+                        <tr ${(o.pay === 'bank' || o.status === 'CancelRequested') ? `data-clerk-order="${esc(o.id)}" style="cursor:pointer"` : ''}>
                             <td><b>${esc(o.id)}</b><br><small class="hint">${dt(o.created)}</small></td>
                             <td>
                                 <b>${esc(o.name)}</b> - ${esc(o.phone)}<br>
@@ -1830,6 +1840,7 @@
                                     <option value="Processing" ${curSt === 'Processing' ? 'selected' : ''}>Đang cắm hoa</option>
                                     <option value="Shipping" ${curSt === 'Shipping' ? 'selected' : ''}>Đang giao</option>
                                     <option value="Completed" ${curSt === 'Completed' ? 'selected' : ''}>Hoàn tất</option>
+                                    <option value="CancelRequested" ${curSt === 'CancelRequested' ? 'selected' : ''}>Chờ xác nhận hủy</option>
                                     <option value="Cancelled" ${curSt === 'Cancelled' ? 'selected' : ''}>Đã hủy</option>
                                 </select>
                             </td>
@@ -2162,6 +2173,7 @@
                             <option value="Processing" ${step === 'Processing' ? 'selected' : ''}>Đang cắm hoa</option>
                             <option value="Shipping" ${step === 'Shipping' ? 'selected' : ''}>Đang giao</option>
                             <option value="Completed" ${step === 'Completed' ? 'selected' : ''}>Hoàn tất</option>
+                            <option value="CancelRequested" ${step === 'CancelRequested' ? 'selected' : ''}>Chờ xác nhận hủy</option>
                             <option value="Cancelled" ${step === 'Cancelled' ? 'selected' : ''}>Đã hủy</option>
                         </select>
                     </div>
@@ -2188,10 +2200,10 @@
                         <th>Cập nhật tiến độ</th>
                     </tr>
                     ${list.length ? list.map(o => {
-                        const curSt = o.cancelled ? 'Cancelled' : (o.status || 'Pending');
+                        const curSt = o.status === 'CancelRequested' ? 'CancelRequested' : (o.cancelled ? 'Cancelled' : (o.status || 'Pending'));
                         const [stTxt, stCls] = statusOf(o);
                         return `
-                        <tr ${o.pay === 'bank' ? `data-clerk-order="${esc(o.id)}" style="cursor:pointer"` : ''}>
+                        <tr ${(o.pay === 'bank' || o.status === 'CancelRequested') ? `data-clerk-order="${esc(o.id)}" style="cursor:pointer"` : ''}>
                             <td><b>${esc(o.id)}</b><br><small class="hint">${dt(o.created)}</small></td>
                             <td>
                                 <b>${esc(o.name)}</b> - ${esc(o.phone)}<br>
@@ -2214,6 +2226,7 @@
                                     <option value="Processing" ${curSt === 'Processing' ? 'selected' : ''}>Đang cắm hoa</option>
                                     <option value="Shipping" ${curSt === 'Shipping' ? 'selected' : ''}>Đang giao</option>
                                     <option value="Completed" ${curSt === 'Completed' ? 'selected' : ''}>Hoàn tất</option>
+                                    <option value="CancelRequested" ${curSt === 'CancelRequested' ? 'selected' : ''}>Chờ xác nhận hủy</option>
                                     <option value="Cancelled" ${curSt === 'Cancelled' ? 'selected' : ''}>Đã hủy</option>
                                 </select>
                             </td>
@@ -2243,7 +2256,7 @@
                 ${src
                     ? `<div class="proof-frame" data-zoom style="position:relative;width:100%;height:220px;max-height:220px;overflow:hidden"><img src="${esc(src)}" alt="Ảnh minh chứng chuyển khoản" style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain;object-position:center"></div>`
                     : `<p class="hint">Chưa có ảnh minh chứng.</p>`}
-                ${o.paid ? '' : `<div style="display:flex;justify-content:flex-end;margin-top:12px"><button type="button" class="btn" data-clerk-paid="${esc(o.id)}">Xác nhận thanh toán</button></div>`}
+                    ${(o.pay === 'bank' && !o.paid) || o.status === 'CancelRequested' ? `<div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:12px">${o.status === 'CancelRequested' ? `<button type="button" class="btn o" data-confirm-cancel="${esc(o.id)}">Xác nhận hủy đơn</button>` : ''}${o.pay === 'bank' && !o.paid ? `<button type="button" class="btn" data-clerk-paid="${esc(o.id)}">Xác nhận thanh toán</button>` : ''}</div>` : ''}
             </div>`;
         box.classList.add('on');
     }
@@ -2600,6 +2613,22 @@
             return;
         }
 
+        if (el = c('[data-confirm-cancel]')) {
+            const id = el.dataset.confirmCancel;
+            const cur = (staffOrders || []).find(o => String(o.id) === String(id));
+            if (!cur || !cur.order_id) { toast('Không tìm thấy đơn'); return; }
+            API.post('api_orders.php?action=confirm_cancel', { order_id: cur.order_id, order_code: cur.id })
+                .then(res => {
+                    if (!res || res.status !== 'success') { toast((res && res.message) || 'Không xác nhận hủy được'); return; }
+                    closeClerkPay();
+                    staffOrders = null;
+                    toast('Đã hủy đơn ' + id);
+                    route();
+                })
+                .catch(() => toast('Không kết nối được server'));
+            return;
+        }
+
         if (e.target.id === 'userPop' || c('[data-user-close]')) { closeUserForm(); return; }
         if (c('[data-user-new]')) { openUserForm(null); return; }
         if (el = c('[data-admin-user]')) {
@@ -2906,10 +2935,10 @@
                         toast((res && res.message) || 'Không hủy được đơn');
                         return;
                     }
-                    const mark = o => String(o.id) === String(cur.id) ? { ...o, cancelled: true, status: 'Cancelled' } : o;
+                    const mark = o => String(o.id) === String(cur.id) ? { ...o, cancelled: false, status: 'CancelRequested' } : o;
                     if (Array.isArray(myOrders)) myOrders = myOrders.map(mark);
                     LS.set('bl_orders', orders().map(mark));
-                    toast('Đã hủy đơn hàng');
+                    toast('Đơn chuyển sang chờ xác nhận hủy');
                     route();
                 } catch (err) {
                     toast(err.message || 'Không hủy được đơn');
